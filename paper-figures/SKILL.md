@@ -7,8 +7,9 @@ description: >-
   at true column width with embedded TrueType fonts. Use when writing or
   revising plotting code for a paper/report figure, or when asked to match
   Eric's paper figure style. Not for web/artifact charts or dashboards
-  (dataviz), pipeline or architecture diagrams (d2-diagram), or mathematical
-  illustrations (Typst CeTZ/Fletcher, manim-video).
+  (dataviz), method overview or conceptual paper diagrams (paper-diagram),
+  pipeline or architecture diagrams (d2-diagram), or mathematical illustrations
+  (Typst CeTZ/Fletcher, manim-video).
 ---
 
 # Paper figures

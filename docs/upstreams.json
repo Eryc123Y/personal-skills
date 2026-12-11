@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "entries": [
+    {
+      "skill": "paper-diagram",
+      "repo": "dwzhu-pku/PaperBanana",
+      "branch": "main",
+      "reviewed_commit": "b6291c999bd2318c02fd8ce63ed24b0ea36fa811",
+      "reviewed_date": "2026-12-11",
+      "watch_paths": [
+        "style_guides/",
+        "agents/planner_agent.py",
+        "agents/stylist_agent.py",
+        "agents/critic_agent.py"
+      ]
+    },
+    {
+      "skill": "paper-figures",
+      "repo": "ChenLiu-1996/figures4papers",
+      "branch": "main",
+      "reviewed_commit": "b709de1",
+      "reviewed_date": "2026-10-19",
+      "watch_paths": [
+        "scientific-figure-making/"
+      ]
+    },
+    {
+      "skill": "python-best-practices",
+      "repo": "alleneubank/claude-code",
+      "branch": "main",
+      "reviewed_commit": "2921eb8a685a2589c4c3e6ecbc8eaa12ffadde73",
+      "reviewed_date": "2026-09-05",
+      "watch_paths": [
+        ".claude/skills/python-best-practices/"
+      ]
+    }
+  ]
+}

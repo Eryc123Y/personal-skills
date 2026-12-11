@@ -14,6 +14,7 @@ this repository is their versioned source.
 | Skill | Purpose |
 |---|---|
 | `d2-diagram` | Production-quality D2 diagrams — architecture, sequence, ER, flowcharts, and more |
+| `paper-diagram` | Publication method diagrams and Figure 1 illustrations in Antigravity (hybrid AI insets + Typst/CeTZ vector layout and visual Critic loop); adapted from PaperBanana |
 | `paper-figures` | Publication matplotlib data figures at true column width (bars, curves, heatmaps, multi-panel); adapted from figures4papers |
 
 ### Authoring

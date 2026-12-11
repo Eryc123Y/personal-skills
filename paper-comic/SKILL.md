@@ -1,6 +1,6 @@
 ---
 name: paper-comic
-description: Turn a paper's method into an explanatory visual or illustrated sequence when the user requests a paper diagram, visual explanation, or comic. Preserve the scientific mechanism and requested scope.
+description: Turn a paper's method into an explanatory visual story, storyboard, or illustrated comic sequence for broad audiences when the user requests a visual explanation, storyboard, or comic. Not for formal paper method diagrams or Figure 1 schematics (use paper-diagram). Preserve the scientific mechanism and requested scope.
 ---
 
 # Illustrated paper explanation
