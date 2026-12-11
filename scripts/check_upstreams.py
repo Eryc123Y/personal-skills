@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -16,6 +17,16 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MANIFEST = REPO_ROOT / "docs" / "upstreams.json"
+
+
+def resolve_gh() -> str | None:
+    found = shutil.which("gh")
+    if found:
+        return found
+    for candidate in ("/opt/homebrew/bin/gh", "/usr/local/bin/gh"):
+        if Path(candidate).is_file():
+            return candidate
+    return None
 
 
 def path_matches(filename: str, watch_paths: list[str]) -> bool:
@@ -30,10 +41,13 @@ def path_matches(filename: str, watch_paths: list[str]) -> bool:
     return False
 
 
-def gh_api_json(endpoint: str, timeout: int = 20) -> tuple[dict[str, Any] | None, str | None]:
+def gh_api_json(endpoint: str, timeout: int = 20) -> tuple[Any | None, str | None]:
+    gh_bin = resolve_gh()
+    if not gh_bin:
+        return None, "gh CLI not found"
     try:
         proc = subprocess.run(
-            ["gh", "api", endpoint],
+            [gh_bin, "api", endpoint],
             capture_output=True,
             text=True,
             timeout=timeout,
@@ -78,8 +92,16 @@ def check_entry(entry: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
     )
     all_files = [f.get("filename", "") for f in (data.get("files") or []) if f.get("filename")]
     matched_files = [f for f in all_files if path_matches(f, watch_paths)]
+    compare_truncated = len(all_files) >= 300 or ahead_by >= 250
 
-    status = "relevant_updates" if matched_files else ("other_commits_only" if ahead_by > 0 else "up_to_date")
+    if matched_files:
+        status = "relevant_updates"
+    elif compare_truncated:
+        status = "truncated_compare"
+    elif ahead_by > 0:
+        status = "other_commits_only"
+    else:
+        status = "up_to_date"
     recent_commits = [
         {
             "sha": c["sha"][:7],
@@ -95,6 +117,7 @@ def check_entry(entry: dict[str, Any], timeout: int = 20) -> dict[str, Any]:
         "reviewed_commit": reviewed[:7],
         "head_commit": head_sha,
         "ahead_by": ahead_by,
+        "compare_truncated": compare_truncated,
         "status": status,
         "matched_files": matched_files,
         "recent_commits": recent_commits if matched_files else [],
@@ -110,7 +133,7 @@ def main() -> int:
 
     manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
     results = [check_entry(entry, timeout=args.timeout) for entry in manifest.get("entries", [])]
-    relevant = [r for r in results if r["status"] == "relevant_updates"]
+    relevant = [r for r in results if r["status"] in ("relevant_updates", "truncated_compare")]
     errors = [r for r in results if r["status"] == "error"]
 
     payload = {
@@ -129,6 +152,11 @@ def main() -> int:
                 print(
                     f"[UPDATE] {r['skill']} ({r['repo']} {r['reviewed_commit']}..{r['head_commit']}, "
                     f"+{r['ahead_by']}): matched {len(r['matched_files'])} file(s): {files}"
+                )
+            elif r["status"] == "truncated_compare":
+                print(
+                    f"[CHECK]  {r['skill']} ({r['repo']} {r['reviewed_commit']}..{r['head_commit']}, "
+                    f"+{r['ahead_by']}): GitHub compare truncated (>=250 commits or 300 files), inspect watched paths directly"
                 )
             elif r["status"] == "other_commits_only":
                 print(
