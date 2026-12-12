@@ -9,6 +9,9 @@ this repository is their versioned source.
 | Skill | Purpose |
 |---|---|
 | `research-supervisor` | Minimal router for current evidence and specialist selection |
+| `research-run` | Research coordinator launch rules for exploratory and confirmatory experiments in Orca and orx |
+| `research-acceptance` | Independent review, provenance, and research notes for the coordinator |
+| `research-status` | Read-only run status and comparable parent and child metrics for the coordinator |
 
 ### Diagramming
 | Skill | Purpose |
