@@ -20,6 +20,10 @@ historical upstream scripts, templates, prompts, or other resources:
   attendance submission from the user's authenticated Monash course sources.
 - `manim-video`: narrated, silent, and host-timed Manim CE animations. Three public Manim skills
   were reviewed as design references only; `manim-video/SOURCE.md` lists them.
+- `pm-discovery-prd`, `pm-ui-ux-prototype`, `pm-uat-verify`: product discovery, lean PRD and scope freeze,
+  Google Stitch and disposable HTML prototyping with curated Web/brand UI references, and post-delivery
+  black-box UAT with intended-vs-implemented boundary audits. Reviewed public skill repositories are
+  listed as design references in each skill's `SOURCE.md`.
 
 The historical installations were associated with `anthropics/skills`,
 `199-biotechnologies/claude-deep-research-skill`, and

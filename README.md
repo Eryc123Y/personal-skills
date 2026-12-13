@@ -13,6 +13,13 @@ this repository is their versioned source.
 | `research-acceptance` | Independent review, provenance, and research notes for the coordinator |
 | `research-status` | Read-only run status and comparable parent and child metrics for the coordinator |
 
+### Product Management
+| Skill | Purpose |
+|---|---|
+| `pm-discovery-prd` | Discovery-led 1 to 2 page PRD, scope freeze, and black-box acceptance gates in the Obsidian Vault single source of truth |
+| `pm-ui-ux-prototype` | Web/brand `DESIGN.md` curation, Google Stitch multi-screen clickable flows, and disposable single-file HTML state prototypes |
+| `pm-uat-verify` | Post-delivery black-box UAT and intended-vs-implemented boundary verification against frozen PRDs |
+
 ### Diagramming
 | Skill | Purpose |
 |---|---|
