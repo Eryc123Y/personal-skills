@@ -24,6 +24,9 @@ historical upstream scripts, templates, prompts, or other resources:
   Google Stitch and disposable HTML prototyping with curated Web/brand UI references, and post-delivery
   black-box UAT with intended-vs-implemented boundary audits. Reviewed public skill repositories are
   listed as design references in each skill's `SOURCE.md`.
+- `code-craftsmanship`: modular function boundaries, intent-first comments, and linter-first
+  engineering hygiene. Companion upstream skills (`karpathy-guidelines` and `code-simplification`)
+  remain on their own upstream registrations; `code-craftsmanship/SOURCE.md` documents the split.
 
 The historical installations were associated with `anthropics/skills`,
 `199-biotechnologies/claude-deep-research-skill`, and

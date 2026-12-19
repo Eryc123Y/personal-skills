@@ -20,6 +20,11 @@ this repository is their versioned source.
 | `pm-ui-ux-prototype` | Web/brand `DESIGN.md` curation, Google Stitch multi-screen clickable flows, and disposable single-file HTML state prototypes |
 | `pm-uat-verify` | Post-delivery black-box UAT and intended-vs-implemented boundary verification against frozen PRDs |
 
+### Software Engineering
+| Skill | Purpose |
+|---|---|
+| `code-craftsmanship` | Modular function boundaries, intent-first comments, and linter-first hygiene complementing upstream `karpathy-guidelines` and `code-simplification` |
+
 ### Diagramming
 | Skill | Purpose |
 |---|---|
