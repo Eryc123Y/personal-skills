@@ -44,7 +44,7 @@ def measure_loudness(video: Path) -> dict[str, float | None]:
     """Measure integrated loudness (LUFS) and true peak (dBTP) via ffmpeg loudnorm."""
     proc = subprocess.run(
         [
-            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
+            "ffmpeg", "-hide_banner", "-nostats", "-vn", "-i", str(video),
             "-af", "loudnorm=I=-16:TP=-1.0:LRA=11:print_format=json",
             "-f", "null", "-",
         ],
@@ -73,12 +73,12 @@ def measure_loudness(video: Path) -> dict[str, float | None]:
 
 
 def detect_black_gaps(video: Path, min_duration: float) -> list[dict[str, float]]:
-    """Detect black intervals of at least min_duration seconds."""
+    """Detect pitch-black intervals of at least min_duration seconds (fast downscaled scan)."""
     proc = subprocess.run(
         [
-            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
-            "-vf", f"blackdetect=d={min_duration:.3f}:pix_th=0.10",
-            "-an", "-f", "null", "-",
+            "ffmpeg", "-hide_banner", "-nostats", "-an", "-i", str(video),
+            "-vf", f"fps=4,scale=160:-2,blackdetect=d={min_duration:.3f}:pix_th=0.02:pic_th=0.995",
+            "-f", "null", "-",
         ],
         capture_output=True,
         text=True,
@@ -101,9 +101,9 @@ def detect_freezes(video: Path, min_duration: float) -> list[dict[str, float]]:
     """Detect frozen stretches of at least min_duration seconds."""
     proc = subprocess.run(
         [
-            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
-            "-vf", f"freezedetect=n=0.003:d={min_duration:.3f}",
-            "-an", "-f", "null", "-",
+            "ffmpeg", "-hide_banner", "-nostats", "-an", "-i", str(video),
+            "-vf", f"fps=4,scale=160:-2,freezedetect=n=0.003:d={min_duration:.3f}",
+            "-f", "null", "-",
         ],
         capture_output=True,
         text=True,
@@ -123,17 +123,24 @@ def detect_freezes(video: Path, min_duration: float) -> list[dict[str, float]]:
     return freezes
 
 
-def measure_frame_luma(video: Path, t: float) -> float | None:
-    """Return mean luma (0..255) of a downscaled grayscale frame at timestamp t."""
+def measure_frame_stats(video: Path, t: float) -> dict[str, float] | None:
+    """Return luma mean, max, and std (0..255) of a downscaled grayscale frame at timestamp t."""
     raw = subprocess.check_output(
         [
             "ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(video),
-            "-frames:v", "1", "-vf", "scale=16:9", "-f", "rawvideo", "-pix_fmt", "gray", "-",
+            "-frames:v", "1", "-vf", "scale=160:90", "-f", "rawvideo", "-pix_fmt", "gray", "-",
         ]
     )
     if not raw:
         return None
-    return sum(raw) / len(raw)
+    n = len(raw)
+    mean = sum(raw) / n
+    var = sum((b - mean) ** 2 for b in raw) / n
+    return {
+        "mean": round(mean, 2),
+        "max": float(max(raw)),
+        "std": round(math.sqrt(var), 2),
+    }
 
 
 def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespace) -> dict[str, Any]:
@@ -146,14 +153,40 @@ def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespa
     }
 
     sample_t = min(0.05, max(0.0, duration / 4.0))
-    first_luma = measure_frame_luma(video, sample_t)
-    report["first_frame_luma"] = round(first_luma, 2) if first_luma is not None else None
-    if first_luma is None:
+    first_stats = measure_frame_stats(video, sample_t)
+    report["first_frame"] = first_stats
+    report["first_frame_luma"] = first_stats["mean"] if first_stats is not None else None
+    if first_stats is None:
         errors.append("first_frame_unreadable: could not decode opening frame")
-    elif first_luma < args.first_frame_min_luma:
+    elif first_stats["max"] < args.first_frame_min_luma:
         errors.append(
-            f"black_first_frame: opening frame luma {first_luma:.1f} < {args.first_frame_min_luma:.1f}"
+            f"black_first_frame: opening frame max luma {first_stats['max']:.1f} < {args.first_frame_min_luma:.1f}"
         )
+    elif args.first_frame_min_std > 0 and first_stats["std"] < args.first_frame_min_std:
+        if args.strict_opening:
+            errors.append(
+                f"blank_first_frame: opening frame luma std {first_stats['std']:.2f} < {args.first_frame_min_std:.2f} (uniform empty frame)"
+            )
+        elif duration >= 2.0:
+            follow_t = min(2.0, max(0.0, duration - 0.1))
+            follow_stats = measure_frame_stats(video, follow_t)
+            report["opening_followup_frame"] = {"t": round(follow_t, 2), "stats": follow_stats}
+            if follow_stats is None or follow_stats["std"] < args.first_frame_min_std:
+                follow_std = follow_stats["std"] if follow_stats is not None else 0.0
+                errors.append(
+                    f"blank_opening: uniform frame from {sample_t:.2f}s through {follow_t:.2f}s "
+                    f"(std {first_stats['std']:.2f} -> {follow_std:.2f} < {args.first_frame_min_std:.2f})"
+                )
+            else:
+                warnings.append(
+                    f"blank_first_frame: uniform background at {sample_t:.2f}s "
+                    f"(std {first_stats['std']:.2f} < {args.first_frame_min_std:.2f}); "
+                    f"content visible by {follow_t:.2f}s (std {follow_stats['std']:.2f})"
+                )
+        else:
+            warnings.append(
+                f"blank_first_frame: opening frame luma std {first_stats['std']:.2f} < {args.first_frame_min_std:.2f} (uniform empty frame)"
+            )
 
     black_gaps = detect_black_gaps(video, args.max_black_gap)
     report["black_gaps"] = black_gaps
@@ -214,7 +247,9 @@ def main() -> None:
     ap.add_argument("--lufs-tol", type=float, default=2.5, help="allowed LUFS deviation before warning (default 2.5)")
     ap.add_argument("--max-true-peak", type=float, default=-1.0, help="max allowed true peak in dBTP (default -1.0)")
     ap.add_argument("--max-black-gap", type=float, default=0.5, help="flag black gaps of at least N seconds (default 0.5)")
-    ap.add_argument("--first-frame-min-luma", type=float, default=12.0, help="min mean luma (0..255) for opening frame (default 12.0)")
+    ap.add_argument("--first-frame-min-luma", type=float, default=15.0, help="min max-pixel luma (0..255) for opening frame (default 15.0)")
+    ap.add_argument("--first-frame-min-std", type=float, default=1.5, help="min luma std for opening frame to catch blank solid frames (default 1.5; 0 disables)")
+    ap.add_argument("--strict-opening", action="store_true", help="treat a uniform non-black opening frame at t=0.05s as an error instead of checking t=2.0s")
     ap.add_argument("--max-freeze", type=float, default=0.0, help="if >0, warn on frozen mid-video stretches of at least N seconds")
     ap.add_argument("--json-report", type=Path, default=None, help="write --qc JSON report to this path (default <out>/qc.json)")
     args = ap.parse_args()

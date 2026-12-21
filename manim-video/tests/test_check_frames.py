@@ -114,7 +114,7 @@ class CheckFramesTests(unittest.TestCase):
         self.assertFalse(data["ok"])
         self.assertTrue(any("missing_audio_stream" in e for e in data["errors"]))
 
-        allowed = self.run_check("--qc", "--qc-strict", "--allow-silent")
+        allowed = self.run_check("--qc", "--qc-strict", "--allow-silent", "--first-frame-min-std", "0")
         self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
         data_ok = json.loads((self.output / "qc.json").read_text(encoding="utf-8"))
         self.assertTrue(data_ok["ok"])
@@ -125,8 +125,9 @@ class CheckFramesTests(unittest.TestCase):
         subprocess.run(
             [
                 "ffmpeg", "-v", "error", "-y",
-                "-f", "lavfi", "-i", "color=c=0xF6F3EC:s=128x72:r=10:d=2",
+                "-f", "lavfi", "-i", "color=c=0x0B0F17:s=128x72:r=10:d=2",
                 "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-vf", "drawbox=x=20:y=20:w=88:h=32:color=white:t=fill",
                 "-af", "volume=-14dB",
                 "-c:v", "mpeg4", "-q:v", "2", "-c:a", "aac", "-b:a", "128k",
                 str(good_clip),
@@ -173,6 +174,59 @@ class CheckFramesTests(unittest.TestCase):
         bad_qc = json.loads((self.output / "bad/qc.json").read_text(encoding="utf-8"))
         self.assertTrue(any("black_first_frame" in e for e in bad_qc["errors"]))
         self.assertGreaterEqual(len(bad_qc["black_gaps"]), 2)
+
+    def test_qc_handles_fade_in_opening_vs_stuck_blank_and_strict_opening(self) -> None:
+        fade_clip = self.root / "fade_opening.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=0x181C24:s=128x72:r=10:d=1",
+                "-f", "lavfi", "-i", "color=c=0x181C24:s=128x72:r=10:d=2",
+                "-filter_complex", "[1:v]drawbox=x=20:y=20:w=88:h=32:color=white:t=fill[v1];[0:v][v1]concat=n=2:v=1:a=0[v]",
+                "-map", "[v]", "-c:v", "mpeg4", "-q:v", "2",
+                str(fade_clip),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        res_default = subprocess.run(
+            [sys.executable, str(self.script), str(fade_clip), "-o", str(self.output / "fade_default"),
+             "--qc", "--qc-strict", "--allow-silent"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res_default.returncode, 0, res_default.stdout + res_default.stderr)
+        fade_qc = json.loads((self.output / "fade_default/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(fade_qc["ok"])
+        self.assertTrue(any("blank_first_frame" in w for w in fade_qc["warnings"]))
+
+        res_strict = subprocess.run(
+            [sys.executable, str(self.script), str(fade_clip), "-o", str(self.output / "fade_strict"),
+             "--qc", "--qc-strict", "--allow-silent", "--strict-opening"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res_strict.returncode, 1)
+        strict_qc = json.loads((self.output / "fade_strict/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(any("blank_first_frame" in e for e in strict_qc["errors"]))
+
+        stuck_clip = self.root / "stuck_blank.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=0x181C24:s=128x72:r=10:d=3",
+                "-c:v", "mpeg4", "-q:v", "2",
+                str(stuck_clip),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        res_stuck = subprocess.run(
+            [sys.executable, str(self.script), str(stuck_clip), "-o", str(self.output / "stuck"),
+             "--qc", "--qc-strict", "--allow-silent"],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(res_stuck.returncode, 1)
+        stuck_qc = json.loads((self.output / "stuck/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(any("blank_opening" in e for e in stuck_qc["errors"]))
 
 
 if __name__ == "__main__":
