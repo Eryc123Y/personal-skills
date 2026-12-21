@@ -1,16 +1,15 @@
 # personal-skills
 
-Eric's personal, cross-client skills. CC Switch manages their runtime exposure;
-this repository is their versioned source.
+Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI manages runtime installation and updates; this repository is the versioned source of truth.
 
 ## Skills
 
-### Research Tooling
+### Research Harness & Tooling
 | Skill | Purpose |
 |---|---|
-| `research-run` | Research coordinator launch rules for exploratory and confirmatory experiments in Orca and orx |
-| `research-acceptance` | Independent review, provenance, and research notes for the coordinator |
-| `research-status` | Read-only run status and comparable parent and child metrics for the coordinator |
+| `research-run` | Research harness launch rules, Colab T4/L4 retention, weight cache policy, reproducible numeric reporting, and `orx` workflow |
+| `research-acceptance` | Independent read-only audit gate, reproducible numeric reporting (`scripts/report_numbers.py`), provenance bundle, and two-tier Obsidian sync |
+| `research-status` | Read-only experiment status, Colab T4/L4 runtime separation, and comparable parent/child metrics via `orx` |
 
 ### Product Management
 | Skill | Purpose |
@@ -23,11 +22,12 @@ this repository is their versioned source.
 | Skill | Purpose |
 |---|---|
 | `code-craftsmanship` | Modular function boundaries, intent-first comments, and linter-first hygiene complementing upstream `karpathy-guidelines` and `code-simplification` |
+| `pr-review-checklist` | Independent read-only PR review harness with Trivial Fast-Track, Round 1 vs Round 2+ scope freeze, P0/P1/P2 severity, maintainability checks, and circuit breaker |
 
 ### Diagramming
 | Skill | Purpose |
 |---|---|
-| `d2-diagram` | Production-quality D2 diagrams — architecture, sequence, ER, flowcharts, and more |
+| `d2-diagram` | Production-quality D2 diagrams: architecture, sequence, ER, flowcharts, and more |
 | `paper-diagram` | Publication method diagrams and Figure 1 illustrations in Antigravity (hybrid AI insets + Typst/CeTZ vector layout and visual Critic loop); adapted from PaperBanana |
 | `paper-figures` | Publication matplotlib data figures at true column width (bars, curves, heatmaps, multi-panel); adapted from figures4papers |
 
@@ -53,20 +53,24 @@ Project plans and OpenResearch runs record experiment decisions and evidence.
 This repository maintains `deep-research` for multi-source investigations and
 `paper-analyzer` for reading individual papers.
 
-CC Switch installs selected skills directly from
+Vercel `skills` CLI installs unmodified third-party skills directly from their upstream repositories, such as
 [Supervisor-Skills](https://github.com/HKUSTDial/Supervisor-Skills),
 [Experimental Design](https://github.com/K-Dense-AI/scientific-agent-skills/tree/main/skills/experimental-design),
 and [Best-Paper-Writing-Skill](https://github.com/gulucaptain/Best-Paper-Writing-Skill).
 
-## Install via cc-switch
+## Install via Vercel `skills` CLI
 
-Each top-level folder is one skill. Point CC Switch at
-`Eryc123Y/personal-skills`; after a remote update, use its update flow rather
-than editing CC Switch's managed skill copies directly.
+Each top-level folder is one skill. Install into Antigravity or project workspaces with:
+
+```sh
+skills add Eryc123Y/personal-skills -s <skill-name> -a antigravity --copy -y
+```
+
+Keep updates flowing through `skills update` rather than editing installed workspace copies directly.
 
 ## Maintained customizations
 
-These directory names retain the existing CC Switch installation identities.
+These directory names retain stable installation identities.
 The name in `SKILL.md` is the user-facing invocation name.
 
 | Directory | Skill name | Purpose |
@@ -91,5 +95,5 @@ current experiments, not automatic instructions for a new route.
 See [source provenance](docs/skill-provenance.md) for upstream attribution and
 which components are original instructions rather than redistributed bundles.
 Third-party upstream releases are reviewed and merged into this repository before
-CC Switch updates these maintained customizations. Unmodified third-party skills
-continue to use their own upstream registrations.
+`skills update` refreshes these maintained customizations. Unmodified third-party skills
+continue to track their own upstream repositories directly.

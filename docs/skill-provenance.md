@@ -1,6 +1,6 @@
 # Maintained skill provenance
 
-CC Switch installs these customizations from `Eryc123Y/personal-skills`, branch
+Vercel `skills` CLI installs these customizations from `Eryc123Y/personal-skills`, branch
 `main`. This repository is the source of truth; installed copies are deployment
 outputs. Do not point an installed customization back at its historical upstream
 and expect local edits to survive an upstream update.
@@ -27,6 +27,12 @@ historical upstream scripts, templates, prompts, or other resources:
 - `code-craftsmanship`: modular function boundaries, intent-first comments, and linter-first
   engineering hygiene. Companion upstream skills (`karpathy-guidelines` and `code-simplification`)
   remain on their own upstream registrations; `code-craftsmanship/SOURCE.md` documents the split.
+- `research-run`, `research-status`, `research-acceptance`: independently maintained research
+  experiment harness covering `orx` immutability, Colab T4/L4 retention, independent read-only
+  audit gates, two-tier Obsidian sync, and stdlib reproducible numeric verification
+  (`research-acceptance/scripts/report_numbers.py`).
+- `pr-review-checklist`: independently maintained PR review harness covering Trivial Fast-Track,
+  Round 1 vs Round 2+ scope freeze, P0/P1/P2 convergence, maintainability checks, and circuit breaker.
 
 The historical installations were associated with `anthropics/skills`,
 `199-biotechnologies/claude-deep-research-skill`, and
@@ -53,12 +59,12 @@ personal wrapper is maintained. Historical attribution remains in Git history.
 
 ## Repository-to-client verification
 
-After an authorized push, update through CC Switch and compare each installed
+After an authorized push, run `skills update` and compare each installed
 skill directory with its repository counterpart. Check source registration,
 client enablement, and content together. A local commit alone is not publication;
 a push alone is not proof that clients installed the new revision.
 
 A future upstream revision is first reviewed and incorporated here, retaining
-license notices and local behavior. CC Switch then updates from this maintained
+license notices and local behavior. `skills update` then refreshes clients from this maintained
 repository. Other third-party skills not customized here retain their original
 upstream registrations.
