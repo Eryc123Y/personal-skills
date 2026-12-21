@@ -36,10 +36,11 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 |---|---|
 | `typst-writer` | Eric's Typst workflow: Scholia notes, Monash Touying slides, native math, and editable diagrams |
 
-### Video
+### Video & Publishing
 | Skill | Purpose |
 |---|---|
-| `manim-video` | Narrated, silent, and host-timed Manim CE or ManimGX animations with Chinese/LaTeX support and verified frames |
+| `manim-video` | Narrated, silent, and host-timed Manim CE or ManimGX animations with Chinese/LaTeX support, verified frames, and automated post-render QC |
+| `content-publisher` | Bilibili video release verification, immediate-public or scheduled submission, series/subtitle/chapter management, and unauthenticated public metadata checks |
 
 ### Course Operations
 | Skill | Purpose |

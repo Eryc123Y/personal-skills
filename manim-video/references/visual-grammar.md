@@ -13,6 +13,18 @@ The default frame is 14.2 × 8 units (16:9). Keep text at least 0.5 units from
 every edge, and keep the bottom 1.2 units free when subtitles will be burned
 in.
 
+- **Consistent heading anchor.** Lock one left-edge `x` for titles across scenes
+  so headings do not jump horizontally between cuts.
+- **Phone legibility and manual line breaks.** Keep body and caption text at or
+  above 24–28 px at 1080p. Break display titles manually by phrase (at most two
+  lines; never leave a single orphan word wrapped onto a third line).
+- **Tabular numerals.** Use fixed-width / tabular figures (`tabular-nums` or
+  fixed digit slots) for animated counters and live tables so numbers do not
+  jitter horizontally while updating.
+- **Non-empty opening frame.** Avoid black or blank opening frames; show the
+  core visual anchor immediately from frame 0 to reduce early drop-off (and
+  ensure clean cover frames on vertical Shorts).
+
 | Layout | Use |
 |---|---|
 | Visual centre, formula in the lower third | most explanation beats |
@@ -30,9 +42,12 @@ Dim context instead of removing it: `set_opacity(0.25)` on surrounding parts
 
 ## Motion
 
-- **Transform, don't replace.** Carry an object into its next form
-  (`TransformMatchingTex`, `ReplacementTransform`) so the viewer sees what
-  became what. Fade-out/fade-in breaks that link.
+- **Transform matched sub-expressions, never whole cards.** Use
+  `TransformMatchingTex` or `ReplacementTransform` only when individual terms
+  have a clear correspondence so the viewer sees what became what. Never morph a
+  whole multi-line card or unrelated formula block in one `Transform` (it smears
+  into an unreadable blob and can leave ghost overlaps); clear the board cleanly
+  with fade-out before switching slides, and verify transition frames in QA.
 - **Reveal progressively.** Build formulas term by term, each term entering
   as the narration names it, never before.
 - **The camera follows the narration.** Zoom in when the voice turns to a

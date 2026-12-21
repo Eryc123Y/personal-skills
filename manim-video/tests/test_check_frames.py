@@ -107,6 +107,73 @@ class CheckFramesTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 2, bad.stderr)
         self.assertFalse((self.output / "contact.png").exists())
 
+    def test_qc_flags_missing_audio_unless_allow_silent(self) -> None:
+        strict = self.run_check("--qc", "--qc-strict")
+        self.assertEqual(strict.returncode, 1)
+        data = json.loads((self.output / "qc.json").read_text(encoding="utf-8"))
+        self.assertFalse(data["ok"])
+        self.assertTrue(any("missing_audio_stream" in e for e in data["errors"]))
+
+        allowed = self.run_check("--qc", "--qc-strict", "--allow-silent")
+        self.assertEqual(allowed.returncode, 0, allowed.stdout + allowed.stderr)
+        data_ok = json.loads((self.output / "qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(data_ok["ok"])
+        self.assertEqual(data_ok["black_gaps"], [])
+
+    def test_qc_passes_clean_narrated_clip_and_catches_black_opening_and_gap(self) -> None:
+        good_clip = self.root / "narrated_good.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=0xF6F3EC:s=128x72:r=10:d=2",
+                "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                "-af", "volume=-14dB",
+                "-c:v", "mpeg4", "-q:v", "2", "-c:a", "aac", "-b:a", "128k",
+                str(good_clip),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        res_good = subprocess.run(
+            [sys.executable, str(self.script), str(good_clip), "-o", str(self.output / "good"), "--qc", "--qc-strict"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(res_good.returncode, 0, res_good.stdout + res_good.stderr)
+        good_qc = json.loads((self.output / "good/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(good_qc["ok"])
+        self.assertIsNotNone(good_qc["loudness"]["integrated_lufs"])
+        self.assertLessEqual(good_qc["loudness"]["true_peak_dbtp"], -1.0)
+
+        bad_clip = self.root / "black_gap.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-v", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=black:s=128x72:r=10:d=1",
+                "-f", "lavfi", "-i", "color=c=red:s=128x72:r=10:d=1",
+                "-f", "lavfi", "-i", "color=c=black:s=128x72:r=10:d=1",
+                "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+                "-map", "[v]", "-c:v", "mpeg4", "-q:v", "2",
+                str(bad_clip),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        res_bad = subprocess.run(
+            [
+                sys.executable, str(self.script), str(bad_clip),
+                "-o", str(self.output / "bad"), "--qc", "--qc-strict", "--allow-silent",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(res_bad.returncode, 1)
+        bad_qc = json.loads((self.output / "bad/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(any("black_first_frame" in e for e in bad_qc["errors"]))
+        self.assertGreaterEqual(len(bad_qc["black_gaps"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

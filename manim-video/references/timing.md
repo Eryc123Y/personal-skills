@@ -110,6 +110,12 @@ Write numbers, symbols and formulas in lines.txt the way they should be
 spoken ("one point five seven", "h squared"), not as digits or LaTeX. Read
 every number on screen against the narration that names it.
 
+When budgeting scene duration before recording, count **spoken words or
+syllables**, not raw written glyphs: numbers (`2,920` = four English words),
+spelled acronyms (`A P I` = three words), and mathematical notation typically
+speak 15–25% longer than naive text word counts predict. Draft the spoken
+reading first, then budget visual time from it.
+
 A local or GPU model (for example a larger open TTS on Colab) is only worth
 it when the API voices are unsuitable; load the model once and synthesise
 every line in the same process.

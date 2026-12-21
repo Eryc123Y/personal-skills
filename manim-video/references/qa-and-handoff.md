@@ -19,11 +19,22 @@
      colors that break their roles, unreadable small text.
 4. Fix, then re-render only the affected scene classes.
 5. Render the final at `-qh` (or the host's resolution and fps) and run
-   `check_frames.py` on that file too. The final render is the only thing
-   that counts as checked; a clean preview does not prove the final is clean.
+   `check_frames.py` with `--qc --qc-strict` on that file too (add `--allow-silent`
+   for intentionally silent animations). The automated QC pass verifies:
+   - **Integrated loudness & post-encode true peak**: targets `-16` to `-14 LUFS`
+     (platforms turn down loud renders, never turn up quiet ones) and checks that
+     post-AAC true peak stays at or below `-1.0 dBTP` (measure after final AAC
+     muxing, since AAC encoding can add ~0.5–1.0 dB of inter-sample peak).
+   - **Zero unintentional black gaps (`>= 0.5 s`)** between concatenated scenes
+     and **non-black opening frame** (Frame 0 luma check).
+   - **Optional frozen-stretch scan (`--max-freeze <sec>`)** when checking for
+     accidental dead holds in continuous motion renders.
+   The final render is the only thing that counts as checked; a clean preview
+   does not prove the final is clean.
 
-Report what was looked at: "frames checked at every segment boundary of the
-1080p60 render" is a claim; "lint passed" is not a visual review.
+Report both the QC metrics (`qc.json`) and what was visually inspected: "frames
+checked at every segment boundary of the 1080p60 render" is a claim; "lint
+passed" is not a visual review.
 
 ## Standalone delivery
 

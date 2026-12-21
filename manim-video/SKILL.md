@@ -77,6 +77,8 @@ content, but leave dependent speech, timing, and final rendering decisions open.
    ManimGX: `manimgx inspect`, then `manimgx render -r 1280x720 --fps 30`.
 5. **Inspect.** With segment timings, `scripts/check_frames.py` extracts boundary
    frames. Without timings, pass explicit `--at` timestamps for key visual states.
+   Add `--qc --qc-strict` on final renders to gate loudness (`LUFS`), post-encode
+   true peak (`dBTP`), mid-video black gaps, and non-black opening frames.
    Read the frames, correct defects, and re-render affected classes. For loops,
    inspect the wraparound motion as well as still frames.
 6. **Deliver.** Render at final quality and inspect that output. For narrated
@@ -102,7 +104,9 @@ content, but leave dependent speech, timing, and final rendering decisions open.
   Chinese lines with formulas (Typst and mitex instead of ctex).
 - `scripts/doctor.py`: local rendering-tool check (`--engine gx`: ManimGX and a GPU test render).
 - `scripts/check_frames.py`: boundary or explicit-time frames and contact sheet;
-  compares durations when a timing file is provided.
+  compares durations when a timing file is provided; optional `--qc` / `--qc-strict`
+  automated post-render checks for loudness (`LUFS`), true peak (`dBTP`), black
+  gaps, opening-frame luma, and frozen stretches.
 - Narrated workflows only: `scripts/tts_gemini.py`, `scripts/verify_voice.py`,
   `scripts/timings.py`, and `scripts/assemble.py`. See the timing reference for
   their current invocation and voice options; do not call them merely because

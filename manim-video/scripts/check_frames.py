@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Pull review frames at segment boundaries or explicit visual timestamps.
+"""Pull review frames at segment boundaries or explicit visual timestamps, with optional post-render QC.
 
     check_frames.py media/videos/film/480p15/Taylor.mp4 timings/taylor.json -o check/taylor
     check_frames.py clip.mp4 timings.json -o check/ --at 12.4 30.1    # extra moments
     check_frames.py silent.mp4 -o check/silent --at 0 1.5 3          # no timing file
+    check_frames.py final.mp4 -o check/final --qc --qc-strict        # automated post-render QC gate
 
 For every segment it extracts two frames:
   <id>_in.png   0.4 s after the segment starts  (nothing that is said later may be visible)
   <id>_out.png  0.1 s before the segment ends   (everything said so far must be visible)
 then tiles all frames into contact.png and compares the clip and timings durations.
-Without a timing file, --at is required and no expected duration is inferred.
+With --qc, it also checks integrated loudness (LUFS), post-encode true peak (dBTP),
+mid-video black gaps, first-frame non-black luma, and optional long frozen stretches.
 Read the frames; a passing run of this script is not a visual review.
 """
 from __future__ import annotations
@@ -17,10 +19,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def ffprobe(path: Path, entries: str, stream: str | None = None) -> str:
@@ -36,6 +40,165 @@ def grab(video: Path, t: float, out: Path, width: int) -> None:
                     "-frames:v", "1", "-vf", f"scale={width}:-2", str(out)], check=True)
 
 
+def measure_loudness(video: Path) -> dict[str, float | None]:
+    """Measure integrated loudness (LUFS) and true peak (dBTP) via ffmpeg loudnorm."""
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
+            "-af", "loudnorm=I=-16:TP=-1.0:LRA=11:print_format=json",
+            "-f", "null", "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    matches = list(re.finditer(r"\{[^{}]*\"input_i\"[^{}]*\}", proc.stderr, re.DOTALL))
+    if not matches:
+        return {"integrated_lufs": None, "true_peak_dbtp": None, "lra": None}
+    raw = json.loads(matches[-1].group(0))
+
+    def _flt(key: str) -> float | None:
+        val = raw.get(key)
+        try:
+            f = float(val)
+            return f if math.isfinite(f) else None
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "integrated_lufs": _flt("input_i"),
+        "true_peak_dbtp": _flt("input_tp"),
+        "lra": _flt("input_lra"),
+    }
+
+
+def detect_black_gaps(video: Path, min_duration: float) -> list[dict[str, float]]:
+    """Detect black intervals of at least min_duration seconds."""
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
+            "-vf", f"blackdetect=d={min_duration:.3f}:pix_th=0.10",
+            "-an", "-f", "null", "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    gaps: list[dict[str, float]] = []
+    for m in re.finditer(
+        r"black_start:([0-9.]+)\s+black_end:([0-9.]+)\s+black_duration:([0-9.]+)",
+        proc.stderr,
+    ):
+        gaps.append({
+            "start": float(m.group(1)),
+            "end": float(m.group(2)),
+            "duration": float(m.group(3)),
+        })
+    return gaps
+
+
+def detect_freezes(video: Path, min_duration: float) -> list[dict[str, float]]:
+    """Detect frozen stretches of at least min_duration seconds."""
+    proc = subprocess.run(
+        [
+            "ffmpeg", "-hide_banner", "-nostats", "-i", str(video),
+            "-vf", f"freezedetect=n=0.003:d={min_duration:.3f}",
+            "-an", "-f", "null", "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    freezes: list[dict[str, float]] = []
+    cur_start: float | None = None
+    for line in proc.stderr.splitlines():
+        m_start = re.search(r"freeze_start:\s*([0-9.]+)", line)
+        if m_start:
+            cur_start = float(m_start.group(1))
+        m_dur = re.search(r"freeze_duration:\s*([0-9.]+)", line)
+        if m_dur and cur_start is not None:
+            dur = float(m_dur.group(1))
+            freezes.append({"start": cur_start, "end": round(cur_start + dur, 3), "duration": dur})
+            cur_start = None
+    return freezes
+
+
+def measure_frame_luma(video: Path, t: float) -> float | None:
+    """Return mean luma (0..255) of a downscaled grayscale frame at timestamp t."""
+    raw = subprocess.check_output(
+        [
+            "ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(video),
+            "-frames:v", "1", "-vf", "scale=16:9", "-f", "rawvideo", "-pix_fmt", "gray", "-",
+        ]
+    )
+    if not raw:
+        return None
+    return sum(raw) / len(raw)
+
+
+def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespace) -> dict[str, Any]:
+    errors: list[str] = []
+    warnings: list[str] = []
+    report: dict[str, Any] = {
+        "video": str(video),
+        "duration_s": round(duration, 3),
+        "has_audio": has_audio,
+    }
+
+    sample_t = min(0.05, max(0.0, duration / 4.0))
+    first_luma = measure_frame_luma(video, sample_t)
+    report["first_frame_luma"] = round(first_luma, 2) if first_luma is not None else None
+    if first_luma is None:
+        errors.append("first_frame_unreadable: could not decode opening frame")
+    elif first_luma < args.first_frame_min_luma:
+        errors.append(
+            f"black_first_frame: opening frame luma {first_luma:.1f} < {args.first_frame_min_luma:.1f}"
+        )
+
+    black_gaps = detect_black_gaps(video, args.max_black_gap)
+    report["black_gaps"] = black_gaps
+    for gap in black_gaps:
+        errors.append(
+            f"black_gap: {gap['start']:.2f}s..{gap['end']:.2f}s ({gap['duration']:.2f}s)"
+        )
+
+    if args.max_freeze > 0:
+        freezes = detect_freezes(video, args.max_freeze)
+        report["freezes"] = freezes
+        for fr in freezes:
+            if fr["end"] < max(0.0, duration - 3.0):
+                warnings.append(
+                    f"frozen_stretch: {fr['start']:.2f}s..{fr['end']:.2f}s ({fr['duration']:.2f}s)"
+                )
+
+    if not has_audio:
+        if args.allow_silent:
+            report["loudness"] = None
+        else:
+            errors.append("missing_audio_stream: no audio track found (pass --allow-silent for silent clips)")
+            report["loudness"] = None
+    else:
+        loud = measure_loudness(video)
+        report["loudness"] = loud
+        lufs = loud["integrated_lufs"]
+        tp = loud["true_peak_dbtp"]
+        if lufs is None:
+            errors.append("silent_audio_track: integrated loudness could not be measured (track may be silent)")
+        elif abs(lufs - args.target_lufs) > args.lufs_tol:
+            warnings.append(
+                f"loudness_out_of_band: {lufs:.2f} LUFS (target {args.target_lufs:.1f} +/- {args.lufs_tol:.1f} LUFS)"
+            )
+        if tp is not None and tp > args.max_true_peak:
+            errors.append(
+                f"true_peak_over_ceiling: {tp:.2f} dBTP > {args.max_true_peak:.2f} dBTP"
+            )
+
+    report["errors"] = errors
+    report["warnings"] = warnings
+    report["ok"] = not errors
+    return report
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("video", type=Path)
@@ -44,14 +207,27 @@ def main() -> None:
     ap.add_argument("--at", type=float, nargs="+", default=[], help="timestamps in seconds relative to the clip (plus --offset)")
     ap.add_argument("--width", type=int, default=640)
     ap.add_argument("--offset", type=float, default=0.0, help="clip start inside the video")
+    ap.add_argument("--qc", action="store_true", help="run post-render QC (loudness, true peak, black gaps, opening frame)")
+    ap.add_argument("--qc-strict", action="store_true", help="exit 1 when --qc reports any errors")
+    ap.add_argument("--allow-silent", action="store_true", help="treat missing audio track as allowed during --qc")
+    ap.add_argument("--target-lufs", type=float, default=-16.0, help="target integrated loudness in LUFS (default -16.0)")
+    ap.add_argument("--lufs-tol", type=float, default=2.5, help="allowed LUFS deviation before warning (default 2.5)")
+    ap.add_argument("--max-true-peak", type=float, default=-1.0, help="max allowed true peak in dBTP (default -1.0)")
+    ap.add_argument("--max-black-gap", type=float, default=0.5, help="flag black gaps of at least N seconds (default 0.5)")
+    ap.add_argument("--first-frame-min-luma", type=float, default=12.0, help="min mean luma (0..255) for opening frame (default 12.0)")
+    ap.add_argument("--max-freeze", type=float, default=0.0, help="if >0, warn on frozen mid-video stretches of at least N seconds")
+    ap.add_argument("--json-report", type=Path, default=None, help="write --qc JSON report to this path (default <out>/qc.json)")
     args = ap.parse_args()
 
-    if args.timings is None and not args.at:
-        ap.error("provide a timing file or at least one --at timestamp")
+    if args.timings is None and not args.at and not args.qc:
+        ap.error("provide a timing file, at least one --at timestamp, or --qc")
     if any(not math.isfinite(t) or t < 0 for t in [args.offset, *args.at]):
         ap.error("timestamps and offset must be finite and non-negative")
     if args.width < 2:
         ap.error("width must be at least 2 pixels")
+    if args.max_black_gap <= 0 or args.max_freeze < 0:
+        ap.error("--max-black-gap must be > 0 and --max-freeze must be >= 0")
+
     timings = json.loads(args.timings.read_text(encoding="utf-8")) if args.timings else None
     duration = float(ffprobe(args.video, "format=duration"))
     args.out.mkdir(parents=True, exist_ok=True)
@@ -67,33 +243,34 @@ def main() -> None:
     shots += [(f"at_{t:07.2f}", t) for t in args.at]
 
     contact = args.out / "contact.png"
-    contact.unlink(missing_ok=True)
     frames, cols = [], 4
-    for name, t in shots:
-        t += args.offset
-        if t >= duration:
-            print(f"skip {name}: {t:.2f}s is past the video end ({duration:.2f}s)")
-            continue
-        frame = args.out / f"{name}.png"
-        frame.unlink(missing_ok=True)
-        grab(args.video, t, frame, args.width)
-        if not frame.is_file() or not frame.stat().st_size:
-            print(f"skip {name}: no frame decoded at {t:.2f}s")
-            continue
-        frames.append(frame)
+    if shots:
+        contact.unlink(missing_ok=True)
+        for name, t in shots:
+            t += args.offset
+            if t >= duration:
+                print(f"skip {name}: {t:.2f}s is past the video end ({duration:.2f}s)")
+                continue
+            frame = args.out / f"{name}.png"
+            frame.unlink(missing_ok=True)
+            grab(args.video, t, frame, args.width)
+            if not frame.is_file() or not frame.stat().st_size:
+                print(f"skip {name}: no frame decoded at {t:.2f}s")
+                continue
+            frames.append(frame)
 
-    if not frames:
-        ap.error("no review frames were extracted; choose timestamps inside the clip")
-    if len(frames) == 1:
-        shutil.copyfile(frames[0], contact)
-    else:
-        inputs = sum((["-i", str(f)] for f in frames), [])
-        pads = "".join(f"[{i}:v]" for i in range(len(frames)))
-        layout = "|".join(f"{'+'.join(['w0'] * (i % cols)) or '0'}_{'+'.join(['h0'] * (i // cols)) or '0'}"
-                          for i in range(len(frames)))
-        subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
-                        f"{pads}xstack=inputs={len(frames)}:layout={layout}:fill=black",
-                        "-frames:v", "1", str(contact)], check=True)
+        if not frames:
+            ap.error("no review frames were extracted; choose timestamps inside the clip")
+        if len(frames) == 1:
+            shutil.copyfile(frames[0], contact)
+        else:
+            inputs = sum((["-i", str(f)] for f in frames), [])
+            pads = "".join(f"[{i}:v]" for i in range(len(frames)))
+            layout = "|".join(f"{'+'.join(['w0'] * (i % cols)) or '0'}_{'+'.join(['h0'] * (i // cols)) or '0'}"
+                              for i in range(len(frames)))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", *inputs, "-filter_complex",
+                            f"{pads}xstack=inputs={len(frames)}:layout={layout}:fill=black",
+                            "-frames:v", "1", str(contact)], check=True)
 
     expected = None
     if timings is not None:
@@ -102,7 +279,8 @@ def main() -> None:
         elif segments:
             expected = float(segments[-1]["end"])
     has_audio = bool(ffprobe(args.video, "stream=codec_type", "a"))
-    print(f"frames: {len(frames)} in {args.out} (contact.png, {cols} columns)")
+    if frames:
+        print(f"frames: {len(frames)} in {args.out} (contact.png, {cols} columns)")
     if args.offset:   # a chapter inside a longer film: the totals are not comparable
         print(f"clip at {args.offset:.2f}s inside a {duration:.2f}s video; audio stream: {'yes' if has_audio else 'no'}")
     elif expected is not None:
@@ -111,6 +289,29 @@ def main() -> None:
     else:
         print(f"video {duration:.2f}s; no expected timing duration supplied; "
               f"audio stream: {'yes' if has_audio else 'no'}")
+
+    if args.qc:
+        qc_report = run_qc(args.video, duration, has_audio, args)
+        report_path = args.json_report or (args.out / "qc.json")
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(qc_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        loud = qc_report.get("loudness") or {}
+        lufs_str = f"{loud['integrated_lufs']:.2f} LUFS" if loud.get("integrated_lufs") is not None else "n/a"
+        tp_str = f"{loud['true_peak_dbtp']:.2f} dBTP" if loud.get("true_peak_dbtp") is not None else "n/a"
+        print(
+            f"qc: {'PASS' if qc_report['ok'] else 'FAIL'} | "
+            f"first_luma={qc_report['first_frame_luma']} | "
+            f"black_gaps={len(qc_report['black_gaps'])} | "
+            f"loudness={lufs_str} | true_peak={tp_str} | "
+            f"errors={len(qc_report['errors'])} warnings={len(qc_report['warnings'])} "
+            f"({report_path})"
+        )
+        for err in qc_report["errors"]:
+            print(f"  [ERROR] {err}")
+        for warn in qc_report["warnings"]:
+            print(f"  [WARN]  {warn}")
+        if args.qc_strict and not qc_report["ok"]:
+            sys.exit(1)
 
 
 if __name__ == "__main__":
