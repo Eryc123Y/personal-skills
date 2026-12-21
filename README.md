@@ -8,7 +8,6 @@ this repository is their versioned source.
 ### Research Tooling
 | Skill | Purpose |
 |---|---|
-| `research-supervisor` | Minimal router for current evidence and specialist selection |
 | `research-run` | Research coordinator launch rules for exploratory and confirmatory experiments in Orca and orx |
 | `research-acceptance` | Independent review, provenance, and research notes for the coordinator |
 | `research-status` | Read-only run status and comparable parent and child metrics for the coordinator |
@@ -49,16 +48,15 @@ this repository is their versioned source.
 
 ## Research workflow deployment
 
-`academic-research-suite` is retired from active client exposure as of 2026-09-13;
-retain its CC Switch registration and managed source for reversible recovery,
-with all client enablement flags off. Do not route research requests through it.
-Research investigation uses `deep-research`, paper interpretation uses
-`paper-analyzer`, and experiment planning follows project evidence directly.
-The three ARA skills were retired from active use on 2026-09-25. Project
-experiments and research documents own current decisions; historical ARA
-records remain readable where a project preserves them.
-`vibe-research-workflow` was removed on 2026-10-14; research planning uses
-`research-supervisor` and the current project evidence.
+Codex and Antigravity research instructions describe how to choose a skill.
+Project plans and OpenResearch runs record experiment decisions and evidence.
+This repository maintains `deep-research` for multi-source investigations and
+`paper-analyzer` for reading individual papers.
+
+CC Switch installs selected skills directly from
+[Supervisor-Skills](https://github.com/HKUSTDial/Supervisor-Skills),
+[Experimental Design](https://github.com/K-Dense-AI/scientific-agent-skills/tree/main/skills/experimental-design),
+and [Best-Paper-Writing-Skill](https://github.com/gulucaptain/Best-Paper-Writing-Skill).
 
 ## Install via cc-switch
 
