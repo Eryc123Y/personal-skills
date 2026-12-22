@@ -45,6 +45,7 @@ Reuse facts already provided in the prompt or project docs. Ask concisely only f
 2. **Zero-ceremony opening**: No greetings, channel bumpers, bios, or table-of-contents dumps in the opening window. Start directly on the anomaly, concrete stake, or working result.
 3. **Dual-channel independence**:
    - The screen shows state changes; the narration explains *why*. Never read on-screen bullets or equations verbatim.
+   - **Two-Second No-Text Test & Physical Consequence**: In the `Visual & On-Screen Action` column, describe concrete physical or geometric state changes (an object splitting, a wave racing, a column collapsing, a curve diverging) rather than generic stacked bullet boxes. If hiding all text for 2 seconds leaves only empty card frames, redesign the visual beat.
    - **Ban deictic narration** ("as you can see here", "click this", "你看这里"). The narration column must still make sense if listened to eyes-closed.
    - **Script deliberate holds**: Leave explicit silence (`[hold 1.5s]` or `‖`) after a key result, chart reveal, or equation so viewers can read before the voice moves on.
 4. **Intuition -> Picture -> Formalism**: Make the audience feel the puzzle or need before introducing notation, definitions, or jargon. Motivate every symbol shown on screen.

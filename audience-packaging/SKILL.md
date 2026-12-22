@@ -32,6 +32,8 @@ Never approve a topic for rendering, paid TTS, or batch visual export until all 
 
 1. **Single unmistakable promise**: State in one sentence what anomaly, mechanism, problem, or outcome the audience gets. If the sentence needs "and" to weld two unrelated topics together, split or cut.
 2. **Three distinct packaging candidates**: Generate 3 genuinely different angles (not minor wording tweaks) pairing `Title + Visual Cover Concept + Opening Hook`. Rank them against the active platform's primary goal function and recommend 1 winner plus 1 A/B test challenger when supported.
+   - **Distinct concept vs layout study**: Candidates must differ in visual subject, contrast, or revealing moment. Reusing the same still with a different palette or typography is a layout study, not a distinct visual candidate; label it as such.
+   - **Clean base plate + editable type**: When planning cover artwork, keep the base plate clean with deliberate negative space and put headline text in a separate editable SVG/vector layer so single-variable headline A/B tests never require regenerating imagery.
 3. **Zero-echo complementarity**: Title and cover text must do separate jobs. Never paste the title verbatim onto the cover.
    - The **visual/cover** creates instant contrast, scale, or concrete proof (a striking chart, side-by-side comparison, or 2 to 5 word anchor).
    - The **title** frames the stakes, question, or mechanism that makes the visual impossible to ignore.
