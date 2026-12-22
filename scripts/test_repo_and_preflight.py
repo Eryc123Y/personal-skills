@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import pathlib
 import shutil
 import subprocess
 import tempfile
 import unittest
+
+os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 HYGIENE_SCRIPT = REPO_ROOT / "scripts" / "check_repo_hygiene.py"
@@ -78,6 +81,7 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                     "--with",
                     "pymupdf",
                     "python",
+                    "-B",
                     str(PREFLIGHT_SCRIPT),
                     str(clean_typ),
                     "--venue",
@@ -113,6 +117,7 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                     "--with",
                     "pymupdf",
                     "python",
+                    "-B",
                     str(PREFLIGHT_SCRIPT),
                     str(bad_typ),
                     "--venue",
@@ -148,7 +153,7 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             p_ok = subprocess.run(
                 [
                     "uv", "run", "--no-project", "--with", "pymupdf",
-                    "python", str(DECK_CHECK_SCRIPT), str(clean_deck),
+                    "python", "-B", str(DECK_CHECK_SCRIPT), str(clean_deck),
                     "--mode", "slides", "--json",
                 ],
                 capture_output=True, text=True, timeout=60,
@@ -174,7 +179,7 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             p_bad = subprocess.run(
                 [
                     "uv", "run", "--no-project", "--with", "pymupdf",
-                    "python", str(DECK_CHECK_SCRIPT), str(bad_deck),
+                    "python", "-B", str(DECK_CHECK_SCRIPT), str(bad_deck),
                     "--mode", "slides", "--json",
                 ],
                 capture_output=True, text=True, timeout=60,
