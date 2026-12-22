@@ -27,7 +27,7 @@ Read the narration aloud (or simulate exact spoken cadence).
 - Flag any English sentence over ~20 words or Chinese sentence over ~25 characters that lacks a natural breath break.
 - Check sentence-length variation: uniform 14-word English sentences or uniform 20-character Chinese clauses signal generated prose.
 - Check the **universal-sentence test** on the ending: if a closing sentence could be pasted onto a different episode unchanged, delete or rewrite it with episode-specific substance.
-- Confirm **zero em-dashes** (`—` and `——`) anywhere in script, titles, chapters, or on-screen text.
+- Confirm **zero em-dashes** (`U+2014`, single or doubled) anywhere in script, titles, chapters, or on-screen text.
 
 ### Pass 4: AI Voiceover / Gemini TTS Hygiene (When Using AI TTS)
 Because an AI TTS engine speaks the narration column literally, a writing ambiguity becomes an audio defect:
@@ -80,7 +80,7 @@ Verify every item before declaring a script ready for voice lock or shooting:
 | 1 | Promise | One clear sentence; opening proves or anchors it inside format hook window |
 | 2 | Facts | Every number, formula, date, and benchmark verified or tagged `[VERIFY]` |
 | 3 | Language native | Matches `english-scripts.md` or `chinese-scripts.md` cadence; zero translationese |
-| 4 | Anti-AI-slop | Zero em-dashes (`—` / `——`); no clustered AI vocabulary, fake self-interviews, or binary templates |
+| 4 | Anti-AI-slop | Zero em-dashes (`U+2014`); no clustered AI vocabulary, fake self-interviews, or binary templates |
 | 5 | Audio-only | Zero deictic phrases; narration stands on its own |
 | 6 | Silent-viewer | Visual column carries clear state changes + scripted holds after key reveals |
 | 7 | Budget | Word/char count / measured rate + dead time hits target; `cuttable` beats tagged |

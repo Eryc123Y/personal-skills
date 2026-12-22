@@ -51,7 +51,7 @@ Reuse facts already provided in the prompt or project docs. Ask concisely only f
 5. **Runtime budget & cut list up front**: Budget runtime from `spoken length / measured rate + explicit dead time (pauses, demos, reveals)`. Tag every beat `core` or `cuttable` so trimming happens before voice lock, not during panic editing.
 6. **Earned ending (Reincorporation, never a template)**: Return to the opening puzzle or example with real numbers or a sharper consequence. End on a visible open question or clean next-video bridge. Delete any closing line that would still work if pasted onto a completely different episode.
 7. **Hard hygiene**:
-   - **Zero em-dashes** (`—` in English, `——` in Chinese) anywhere in scripts, titles, captions, or on-screen text. Restructure with commas, periods, colons, or parentheses.
+   - **Zero em-dashes** (`U+2014` in English, doubled `U+2014` in Chinese) anywhere in scripts, titles, captions, or on-screen text. Restructure with commas, periods, colons, or parentheses.
    - **No internal source leaks**: Never refer to "my blog", "the course notes", "the textbook", or local filenames inside the video unless the brief explicitly calls for a course-linked supplement.
 
 ## 4. Standard deliverable shape

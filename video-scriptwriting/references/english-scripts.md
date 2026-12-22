@@ -87,7 +87,7 @@ Written English is built for the eye (balanced clauses, formal transitions, syno
 
 Judge density and clustering rather than panicking over a single isolated word, **except** hard bans (em-dashes and fake self-interviews).
 
-1. **Zero em-dashes (`—`)**: Replace with periods (preferred for spoken breath), commas, colons, or parentheses.
+1. **Zero em-dashes (`U+2014`)**: Replace with periods (preferred for spoken breath), commas, colons, or parentheses.
 2. **Throat-clearing & meta-openers**: *"In today's video"*, *"Welcome back to the channel"*, *"Let's dive in"*, *"In today's fast-paced world"*, *"When it comes to..."*, *"Have you ever wondered..."*.
 3. **Fake rhetorical self-interviews**: *"But here's the thing."*, *"The best part?"*, *"The result?"*, *"Crazy, right?"*, *"Sound familiar?"*, *"Can I be honest with you?"*, *"Real talk."*. Connect the thought directly instead of interviewing yourself.
 4. **Negative parallelisms**: *"It's not just X, it's Y"*, *"This isn't about A; it's about B."* State the positive claim directly.

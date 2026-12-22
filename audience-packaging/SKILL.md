@@ -53,7 +53,7 @@ Before locking the packaging and outline:
 - **Small-viewport legibility check**: Verify that the cover focal element and primary text remain readable when scaled down to feed-list size (specified in the platform card). Limit cover text to one short focal phrase and at most one secondary stamp.
 - **Opening window check**: Confirm the first frame and opening seconds immediately visually prove the title's promise with zero greetings, zero channel intros, and zero meta-explanations.
 - **Retention beat check (video >= 3 min)**: Inspect the beat sheet for cognitive or visual resets roughly every 60 to 90 seconds (new visual state, concrete worked example, contrast shift, or escalation). Flag any flat stretch where narration explains without visual progression.
-- **Copy hygiene**: Zero em-dashes (`—` or `——`) anywhere in titles, cover text, hooks, or captions. Never leak local filenames, internal episode IDs, or private workflow jargon into audience-facing text.
+- **Copy hygiene**: Zero em-dashes (`U+2014`, single or doubled) anywhere in titles, cover text, hooks, or captions. Never leak local filenames, internal episode IDs, or private workflow jargon into audience-facing text.
 
 ## 5. Standard Output Shape
 

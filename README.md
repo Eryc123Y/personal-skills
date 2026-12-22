@@ -21,7 +21,6 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 ### Software Engineering
 | Skill | Purpose |
 |---|---|
-| `code-craftsmanship` | Modular function boundaries, intent-first comments, and linter-first hygiene complementing upstream `karpathy-guidelines` and `code-simplification` |
 | `pr-review-checklist` | Independent read-only PR review harness with Trivial Fast-Track, Round 1 vs Round 2+ scope freeze, P0/P1/P2 severity, maintainability checks, and circuit breaker |
 
 ### Diagramming
@@ -29,8 +28,6 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 |---|---|
 | `academic-figures` | Unified ML/CV/3D publication figures, vector diagrams (HTML/SVG -> Chrome PDF, Typst/CeTZ), Hybrid Banana insets, three-rule LaTeX tables, and deterministic print auditing (`figcheck.py`, `palette_audit.py`, `onpage.py`) |
 | `d2-diagram` | Production-quality D2 diagrams: architecture, sequence, ER, flowcharts, and more |
-| `paper-diagram` | Legacy predecessor folded into `academic-figures` (kept for backward compatibility) |
-| `paper-figures` | Legacy predecessor folded into `academic-figures` (kept for backward compatibility) |
 
 ### Authoring
 | Skill | Purpose |
@@ -84,17 +81,11 @@ The name in `SKILL.md` is the user-facing invocation name.
 |---|---|---|
 | `pdf` | `pdf-operations` | Scoped PDF transformations and verification |
 | `docx` | `docx-package-repair` | DOCX package and revision inspection |
-| `pptx` | `pptx-package-repair` | PPTX package and relationship inspection |
-| `skill-creator` | `skill-evaluation` | Bounded skill evaluation; ordinary authoring uses the host creator |
 | `deep-research` | `deep-research` | Evidence-led research with task-dependent depth and output |
-| `python-best-practices` | `python-best-practices` | Proportionate Python implementation and review guidance |
 | `paper-analyzer` | `paper-analyzer` | Paper analysis scoped to the requested outcome |
-| `paper-comic` | `paper-comic` | Paper method illustrations |
-| `paper-deck` | `paper-deck` | Image-generated research presentations |
 | `obsidian-second-brain` | `obsidian-second-brain` | Vault operations with explicit read/write scope |
 | `weekly-attendance-check-in` | `weekly-attendance-check-in` | Current-unit discovery and verified weekly attendance submission |
 
-`academic-writing-assistant` remains the narrow academic language-editing entry.
 Project-specific research contracts and Typst artifact checks remain
 authoritative. Historical research records are evidence to verify against
 current experiments, not automatic instructions for a new route.

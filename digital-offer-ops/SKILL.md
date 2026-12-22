@@ -56,4 +56,4 @@ Do not approve any paid offer for release until all four checks pass:
 1. **Exercise & text originality**: Every problem, diagram, and note is originally written or newly constructed. Never copy textbook exercises, university lecture handouts, or third-party exam papers verbatim.
 2. **Commercial-safe media & voice**: Verify every included video, voiceover, music track, font, and image carries commercial usage rights. Exclude any legacy non-commercial TTS tracks or CC BY-SA/NC assets (re-record walkthroughs with a commercially cleared voice and CC0/owned visuals).
 3. **Platform CTA compliance**: Respect the active channel's rules on external links, pinned comments, QR codes, and commercial disclosure.
-4. **Zero em-dashes & zero internal leaks**: Strip all em-dashes (`—`, `——`), local file paths, and internal repo names from buyer-facing listings and deliverables.
+4. **Zero em-dashes & zero internal leaks**: Strip all em-dashes (`U+2014`, single or doubled), local file paths, and internal repo names from buyer-facing listings and deliverables.

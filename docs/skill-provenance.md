@@ -10,12 +10,10 @@ and expect local edits to survive an upstream update.
 The following folders contain newly authored instructions and do not redistribute
 historical upstream scripts, templates, prompts, or other resources:
 
-- `pdf`, `docx`, `pptx`: scoped document operations. The old Anthropic bundles are
+- `pdf`, `docx`: scoped document operations. The old Anthropic bundles are
   not included. Ordinary authoring uses the current host's document skills.
-- `skill-creator`: the `skill-evaluation` entry; no legacy Claude runner is bundled.
 - `deep-research`: evidence-backed investigation with task-dependent scope.
-- `paper-analyzer`, `paper-comic`, `paper-deck`: paper interpretation and visual
-  deliverables using capabilities available in the current host.
+- `paper-analyzer`: paper interpretation scoped to the requested outcome.
 - `weekly-attendance-check-in`: current-semester unit discovery and verified
   attendance submission from the user's authenticated Monash course sources.
 - `manim-video`: narrated, silent, and host-timed Manim CE animations. Three public Manim skills
@@ -24,9 +22,6 @@ historical upstream scripts, templates, prompts, or other resources:
   Google Stitch and disposable HTML prototyping with curated Web/brand UI references, and post-delivery
   black-box UAT with intended-vs-implemented boundary audits. Reviewed public skill repositories are
   listed as design references in each skill's `SOURCE.md`.
-- `code-craftsmanship`: modular function boundaries, intent-first comments, and linter-first
-  engineering hygiene. Companion upstream skills (`karpathy-guidelines` and `code-simplification`)
-  remain on their own upstream registrations; `code-craftsmanship/SOURCE.md` documents the split.
 - `research-run`, `research-status`, `research-acceptance`: independently maintained research
   experiment harness covering `orx` immutability, Colab T4/L4 retention, independent read-only
   audit gates, two-tier Obsidian sync, and stdlib reproducible numeric verification
@@ -56,20 +51,20 @@ and paper-craft resources are why those resources are not redistributed here.
 
 | Folder | Upstream | License and changes |
 |---|---|---|
-| `python-best-practices` | [alleneubank/claude-code](https://github.com/alleneubank/claude-code) (formerly `0xbigboss/claude-code`) | Apache-2.0; condensed implementation/review guidance |
 | `obsidian-second-brain` | [eugeniughelbur/obsidian-second-brain](https://github.com/eugeniughelbur/obsidian-second-brain) | MIT; scoped vault operations, adapted command entrypoints, reduced runtime dependencies |
-| `paper-figures` | [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) | CC BY-NC 4.0 (non-commercial); style notes and palette adapted; helper module, tests and examples written independently; print-size, font-embedding, zero-baseline and error-bar changes |
-| `paper-diagram` | [dwzhu-pku/PaperBanana](https://github.com/dwzhu-pku/PaperBanana) | Apache-2.0; NeurIPS diagram style guide and Planner/Stylist/Critic workflow adapted; external API/agent runners removed; native Antigravity hybrid inset + Typst/CeTZ workflow and `scripts/prep_inset.py` written independently |
 | `academic-figures` | [zlab-princeton-internal/figure-guide](https://github.com/zlab-princeton-internal/figure-guide) (CC BY 4.0), [xzx34/PaperDraw](https://github.com/xzx34/PaperDraw) (Apache-2.0), [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) (MIT), [dwzhu-pku/PaperBanana](https://github.com/dwzhu-pku/PaperBanana) (Apache-2.0), [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) (CC BY-NC 4.0) | Unified replacement for `paper-figures` and `paper-diagram`; standalone `printpage.py`, `figcheck.py`, `onpage.py`, `palette_audit.py`, `paperfig.py`, and `prep_inset.py` with Arial/Helvetica default typography and optional remote CNS gallery API reference (zero vendored gallery assets) |
 | `academic-writing` | [zlab-princeton-internal/writing-guide](https://github.com/zlab-princeton-internal/writing-guide) (CC BY 4.0), [zlab-princeton-internal/ai-paper-checking](https://github.com/zlab-princeton-internal/ai-paper-checking) (MIT), [K-Dense-AI/scientific-agent-skills](https://github.com/K-Dense-AI/scientific-agent-skills) (MIT) | Human-led ML/CV writing guide and Checkpoint 4 audit protocol with standalone stdlib `check_manuscript.py` (Ctrl+F searchable quotes) and strict separation from figure code |
 
 Each adapted folder includes its license and `SOURCE.md`, which identify the
 upstream and describe the local changes. Preserve these notices when packaging
-skills. The `vibe-research-workflow` adaptation and its bundled references were
-removed on 2026-10-14; its historical source and license remain in Git history.
-The `context7-auto-research` wrapper and fallback helper were also removed on
-2026-10-14. Context7 remains available through the connected tool; no separate
-personal wrapper is maintained. Historical attribution remains in Git history.
+skills. The `vibe-research-workflow` adaptation and `context7-auto-research`
+wrapper were removed on 2026-10-14. Superseded directories (`paper-figures` and
+`paper-diagram` folded into `academic-figures`; `academic-writing-assistant`
+superseded by `academic-writing`; `python-best-practices` tracking upstream
+`alleneubank/claude-code` directly; `code-craftsmanship` superseded by domain
+engineering rules; and unused `pptx`, `paper-deck`, `paper-comic`, and
+`skill-creator`) were retired on 2026-12-23; historical attribution remains in
+Git history.
 
 ## Repository-to-client verification
 
