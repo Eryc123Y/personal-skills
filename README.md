@@ -40,6 +40,7 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 | Skill | Purpose |
 |---|---|
 | `manim-video` | Narrated, silent, and host-timed Manim CE or ManimGX animations with Chinese/LaTeX support, verified frames, and automated post-render QC |
+| `video-scriptwriting` | Bilingual (English and Chinese) video scriptwriting and script auditing for long-form visual explainers, technical demos, Shorts, and talking-head videos, with separate language-native standards and TTS hygiene |
 | `content-publisher` | Bilibili video release verification, immediate-public or scheduled submission, series/subtitle/chapter management, and unauthenticated public metadata checks |
 
 ### Course Operations

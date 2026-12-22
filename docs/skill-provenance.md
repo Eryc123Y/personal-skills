@@ -33,6 +33,10 @@ historical upstream scripts, templates, prompts, or other resources:
   (`research-acceptance/scripts/report_numbers.py`).
 - `pr-review-checklist`: independently maintained PR review harness covering Trivial Fast-Track,
   Round 1 vs Round 2+ scope freeze, P0/P1/P2 convergence, maintainability checks, and circuit breaker.
+- `video-scriptwriting`: independently maintained bilingual (English and Chinese) video scriptwriting
+  and script-audit skill covering long-form visual explainers, technical walkthroughs, vertical Shorts,
+  short-form talking-head scripts, anti-AI-slop spoken cadence, and TTS hygiene. Reviewed public
+  scriptwriting repositories are listed as design references only in `video-scriptwriting/SOURCE.md`.
 
 The historical installations were associated with `anthropics/skills`,
 `199-biotechnologies/claude-deep-research-skill`, and
