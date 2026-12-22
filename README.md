@@ -27,13 +27,15 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 ### Diagramming
 | Skill | Purpose |
 |---|---|
+| `academic-figures` | Unified ML/CV/3D publication figures, vector diagrams (HTML/SVG -> Chrome PDF, Typst/CeTZ), Hybrid Banana insets, three-rule LaTeX tables, and deterministic print auditing (`figcheck.py`, `palette_audit.py`, `onpage.py`) |
 | `d2-diagram` | Production-quality D2 diagrams: architecture, sequence, ER, flowcharts, and more |
-| `paper-diagram` | Publication method diagrams and Figure 1 illustrations in Antigravity (hybrid AI insets + Typst/CeTZ vector layout and visual Critic loop); adapted from PaperBanana |
-| `paper-figures` | Publication matplotlib data figures at true column width (bars, curves, heatmaps, multi-panel); adapted from figures4papers |
+| `paper-diagram` | Legacy predecessor folded into `academic-figures` (kept for backward compatibility) |
+| `paper-figures` | Legacy predecessor folded into `academic-figures` (kept for backward compatibility) |
 
 ### Authoring
 | Skill | Purpose |
 |---|---|
+| `academic-writing` | Human-led ML/CV academic writing, Princeton writing-guide rules, six-phase pre-submission audit protocol, deterministic `check_manuscript.py`, and Figure & Table Plan handoff |
 | `typst-writer` | Eric's Typst workflow: Scholia notes, Monash Touying slides, native math, and editable diagrams |
 
 ### Video & Publishing

@@ -1,9 +1,9 @@
 # Personal skills maintenance
 
-This repository is the versioned authority for Eric's personal skill customizations. CC Switch manages installation, source registration, and client exposure.
+This repository is the versioned authority for Eric's personal skill customizations. Vercel `skills` CLI (`skills add` / `skills update`, `--copy -a antigravity`) manages installation, lockfiles, and daily sync.
 
-- Edit and validate the repository first. When publication is authorized, commit and push the intended paths, then use CC Switch's repository update flow and verify the installed content against the pushed revision.
-- Do not treat edits to `~/.cc-switch/skills` or client skill directories as a completed change. Do not replace the shared client-root links or bypass CC Switch with a second installation tree.
+- **Keep this repository clean by default (Eric, 2026-12-22):** Once edits or new skills in this repository are validated, commit and push them cleanly to `origin/main`, then register/refresh them in the target domain via `skills add` or `skills update` so the working tree never sits dirty.
+- Do not treat edits to installed `.agents/skills/` copies as a completed change; always edit and verify here first, push, and sync to installed clients.
 - Preserve registered directory identities when updating existing skills. A skill's display name may differ from its directory for compatibility; document that mapping.
 - Keep third-party skills on their upstream source unless maintaining an explicitly attributed customization here. Never publish restricted upstream bundles or private runtime state. Preserve the licenses and notices of redistributed material.
 - Keep skill discovery narrow. Put conditional procedures in references, retain evidence and artifact-validation requirements, and avoid mandatory workflow steps that exceed the user's request.

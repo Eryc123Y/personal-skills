@@ -1,0 +1,61 @@
+# Pre-Submission Paper Checking Protocol (Checkpoint 4)
+
+Adapted from [zlab-princeton-internal/ai-paper-checking](https://github.com/zlab-princeton-internal/ai-paper-checking) (MIT) for `research-critic` (`Gemini Carbon (High)`) and Antigravity's native MCP/subagent ecosystem.
+
+## Core Rules of Conduct (Apply to Every Phase)
+
+1. **Exhaustive audit, zero sampling:** Check every rule, every paragraph, every caption, every figure, every table, and every `.bib` entry. Never truncate to `"Top 3 issues"`.
+2. **Mandatory Ctrl+F searchable quote on every finding:** Every FAIL or WARN item MUST include an exact verbatim quote (`Search: "..."`) so Eric can jump straight to it in Overleaf/TeX. Line numbers may supplement the quote but can never replace it.
+   - Good: `Search: "substantially more than commonly assumed" (L.5: uncited assumption claim)`
+   - Good: `Search: "\citep{tong2024mmvp}" (C.5: used as sentence subject; switch to \citet)`
+   - Good: `Figure 4, p.6 | Search: "cross-layer routing" in caption (axis ticks < 6.5 pt)`
+   - Bad: `Line 632 has a grammar issue`
+3. **Never rely on cached text or stale PDFs:** Re-read the live `.tex`, `.bib`, original figure `.pdf`/`.png`, and compiled paper PDF during each audit pass.
+4. **Preserve human-led boundary:** `research-critic` is strictly read-only. Write findings to a structured report (or return them cleanly to the main session) without silently rewriting manuscript prose.
+
+## Six-Phase Audit Pipeline
+
+### Phase 1: Preparation & Compilation Check
+1. Locate the main `.tex` file containing `\begin{document}`, all `\input` / `\include` files, and all `.bib` files.
+2. Confirm an up-to-date compiled PDF exists (if auditing from the main session, compile with `latexmk -pdf -interaction=nonstopmode <main>.tex` before invoking read-only `research-critic`).
+
+### Phase 2: Deterministic Python Full-Manuscript Scan (Mandatory First)
+Run the zero-dependency script across all `.tex` and `.bib` files before spending LLM review tokens:
+```bash
+python3 -B <academic-writing-dir>/scripts/check_manuscript.py main.tex --bib refs.bib
+```
+And run `academic-figures/scripts/figcheck.py` on every included vector figure `.pdf` parsed from `\includegraphics`:
+```bash
+uv run --no-project --with pymupdf python <academic-figures-dir>/scripts/figcheck.py fig.pdf --width <slot_pt> --floor 6.5
+```
+Record all deterministic FAIL/WARN findings immediately (`phase2_results.md`).
+
+### Phase 3: Focused Rule-Batch LLM Review (`<= 5` Rules per Batch)
+Do NOT dump 40 rules into one single pass (attention degrades silently). Split semantic rules from `princeton-writing-guide.md` and `academic-figures` into focused batches of **at most 5 rules each** (run in parallel when invoking multiple review passes, or sequentially per discrete section):
+- **Batch A (Claims & Story):** `G.1`, `G.2`, `G.3`, `G.4`, `G.5` (including numeric parity against `PROVENANCE.json` / tables and diagnostic-vs-comfort boundary).
+- **Batch B (Structure):** `S.1`, `S.4`, `S.5`, `S.6`/`S.7`, `S.10`.
+- **Batch C (Language & Precision):** `L.1`, `L.3` (including every caption!), `L.4`, `L.7`, `L.9`.
+- **Batch D (Citations & Format):** `C.1`, `C.4`, `C.5`, `C.9`, `F.1`/`F.6`.
+- **Batch E (Visuals, Layout & Appendix):** Inspect original figure files (not just tiny thumbnails), compiled PDF page balance (`LA.1`, `LA.3`, `LA.4`), and full Appendix parity (`AP.1`-`AP.7`).
+
+### Phase 4: Section-by-Section Holistic Reviewer Pass
+Review each section independently from the lens of an ICML/NeurIPS/CVPR area chair (Abstract, Introduction, Method, Experiments, Related Work, Conclusion, Appendix):
+1. **Weaknesses (ranked by severity, critical first):** logical gaps, unaddressed confounders, missing ablations/baselines, unclear notation, unsupported leaps, each anchored with a verbatim `Search: "..."` quote.
+2. **Strengths (ranked):** what already works well and should NOT be accidentally broken during editing.
+
+### Phase 5: Live Reference Verification (`lit-researcher` / `paper-search` MCP)
+Never trust LLM memory for citation existence or venue status:
+1. Dispatch `lit-researcher` (in parallel batches of `.bib` entries) using `paper-search` MCP (`sources="openalex,semantic,crossref,openreview"`) and `litscout` MCP.
+2. For each `.bib` entry verify:
+   - Paper exists with exact title, authors, and year.
+   - Whether any `@article` / arXiv preprint has since been accepted at a peer-reviewed venue (`CVPR`, `ICML`, `NeurIPS`, `ICLR`, `ECCV`, `ICCV`, etc.).
+   - Return a clickable verification URL (DOI, OpenReview, proceedings, or Semantic Scholar) for every checked entry.
+
+### Phase 6: Consolidated Report Format
+Merge Phases 2 through 5 without redoing checks. Open with an explicit human-verification disclaimer (automated audits can have false positives and false negatives), then organize into:
+1. **Summary Counts** (`FAIL` / `WARN` / `PASS` / `INFO`) + complete flat list of every `FAIL` and `WARN` with `Search: "..."`.
+2. **Phase 2: Deterministic Python & `figcheck.py` Findings**
+3. **Phase 3: Rule-Batch LLM Findings** (Content, Language, Citations, Layout/Figures, Appendix)
+4. **Phase 4: Section-by-Section Holistic Review**
+5. **Phase 5: Reference Verification Table** (key, status, published venue upgrade if any, verification URL)
+6. **Prioritized Action Items** (Must Fix / Should Fix / Optional Polish)
