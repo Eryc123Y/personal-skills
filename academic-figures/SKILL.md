@@ -8,9 +8,9 @@ description: >-
   insets via native image-generator with vector typography overlay, and (4)
   three-rule LaTeX tables and CV qualitative comparison grids. Enforces
   Arial/Helvetica default typography, color-blind-safe palettes, deterministic
-  PDF print auditing (figcheck.py, palette_audit.py), and visual PNG critic
-  loops. Not for software/UML/infrastructure diagrams (d2-diagram), web UI
-  charts (dataviz), explanatory comics (paper-comic), or slide decks
+  PDF print auditing (figcheck.py, typst_preflight.py, palette_audit.py), and
+  visual PNG critic loops. Not for software/UML/infrastructure diagrams
+  (d2-diagram), interactive web UI widgets (generative_ui), or slide decks
   (unofficial-monash-touying).
 ---
 
@@ -39,7 +39,7 @@ Pick the primary route first and read only its matching reference file:
 | Figure Type | Primary Route | Reference to Read | Core Tools |
 | :--- | :--- | :--- | :--- |
 | Experimental data plots (lines, bars, ablations, heatmaps, scatter, multi-panel) | **Route A: Matplotlib** | [references/matplotlib-plots.md](references/matplotlib-plots.md) | `scripts/paperfig.py`, `scripts/figcheck.py`, `scripts/palette_audit.py` |
-| Architecture pipelines, conceptual flowcharts, exact-pt vector schematics | **Route B: HTML/SVG or Typst/CeTZ** | [references/vector-diagrams.md](references/vector-diagrams.md) | `scripts/printpage.py`, `typst`, `scripts/figcheck.py` |
+| Architecture pipelines, conceptual flowcharts, exact-pt vector schematics | **Route B: HTML/SVG or Typst/CeTZ** | [references/vector-diagrams.md](references/vector-diagrams.md) | `scripts/printpage.py`, `scripts/typst_preflight.py`, `scripts/figcheck.py` |
 | 3D scenes, camera frustums, XR/depth teasers, rich conceptual Figure 1 | **Route C: Hybrid Banana + Vector Overlay** | [references/hybrid-banana.md](references/hybrid-banana.md) | native `image-generator`, `scripts/prep_inset.py`, `typst` or `scripts/printpage.py` |
 | Results tables, ablation tables, CV qualitative comparisons & ROI error maps | **Route D: LaTeX Tables & Qualitative Grids** | [references/tables-and-grids.md](references/tables-and-grids.md) | `\tablestyle`/`\shline`, `scripts/onpage.py` |
 
@@ -61,7 +61,10 @@ Every figure must pass this deterministic + visual loop before handoff:
      uv run --no-project --with pymupdf python <skill-dir>/scripts/printpage.py fig.html fig.pdf
      ```
      (Pass `--with fonttools` as well if supplying custom `.ttf`/`.otf` files via `--fonts DIR`.)
-   - **Route B (Typst/CeTZ):** Compile with `typst compile fig.typ fig.pdf && typst compile --format png --ppi 240 fig.typ fig.png`.
+   - **Route B (Typst/CeTZ):** Run the single-command deterministic pre-flight (`typst compile` + PyMuPDF 240-DPI PNG preview without multi-page `{p}` crashes + in-process `figcheck.py` audit):
+     ```bash
+     uv run --no-project --with pymupdf python <skill-dir>/scripts/typst_preflight.py fig.typ --venue icml-double
+     ```
    - **Route C (Hybrid Banana):** Generate zero-text pure-white insets with `image-generator`, purify/trim/measure anchors via `uv run --no-project --with pillow --with numpy python <skill-dir>/scripts/prep_inset.py raw.jpg inset.png --json`, then overlay vector text/math/arrows in Typst or HTML/SVG.
 3. **Deterministic Print Audit (`figcheck.py`):** Run on every generated PDF to verify exact slot width, single page, embedded fonts, zero Type 3 glyphs, minimum font size (`>= 6.5 pt`), zero text-on-text collisions, zero page-edge clipping, and stroke widths `>= 0.4 pt`:
    ```bash
