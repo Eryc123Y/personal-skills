@@ -33,7 +33,7 @@ Map every channel's native numbers into four comparable stages so cross-platform
 
 ## 3. Data Integrity Rules
 
-- **Compare within comparable cohorts**: Only compare the same platform, format (long-form vs Short vs graphic card), and observation window (`48h` early pulse, `7d` comparable baseline, `30d` long-tail).
+- **Compare within comparable cohorts**: Only compare the same platform, format (long-form vs Short vs graphic card), and observation window (`48h` early pulse, `7d` comparable baseline, `30d` long-tail). Run `python3 <skill-dir>/scripts/metrics_digest.py --releases <releases.csv> --json` (adding `--metrics-json` / `--revenue-json` when available) to compute trailing-5 cohort medians, 48h/7d active candidates, and monthly P&L self-sufficiency deterministically without mental math.
 - **Separate public telemetry from studio telemetry**: Explicitly state which metrics came from public/read-only APIs versus authenticated studio dashboards. Mark unavailable fields as `unavailable` (never write `0` for missing data).
 - **Never conflate revenue stages**: Keep estimated revenue, settled revenue, and actually received cash in separate columns. Tag currency and conversion date for cross-currency totals.
 - **Visual clarity**: Include compact comparison charts or structured trend visuals when presenting multi-episode or multi-week comparisons.

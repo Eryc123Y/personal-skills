@@ -49,6 +49,7 @@ Run commands in this order and always resolve **full project UUIDs** and exact *
    - `orx exp view show` takes `<run-id>` (not `<exp-id>`).
    - `orx logs <run-id>` prints a compact summary/preview by default.
    - `orx metrics` takes explicit `<run-id>` arguments (for example `<parent-run-id> <child-run-id>`, not `<full-project-uuid>`). Always identify the parent experiment's latest successful `run_id`, confirm the compared runs share a valid comparison basis (model/split/arm comparability), and report `unavailable (no Trackio metrics logged)` whenever `orx metrics` has no data instead of fabricating deltas.
+   - For deterministic parent-child artifact comparisons (`PROVENANCE.json` / `metrics.json` or `--orx-runs`), run `python3 <skill-dir>/scripts/exp_diff.py <parent> <child> --json` to verify identical sample denominators `N`, detect `NaN`/`Inf`, and tag diagnostic proxy metrics automatically.
    - *(If a line is a pre-repo exploratory probe outside `orx`, inspect its directory under `<archive-root>/` and its `PROVENANCE.json` / report directly.)*
 
 ## 4. One-Screen Report Schema (Required Output Format)

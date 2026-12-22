@@ -228,6 +228,38 @@ class CheckFramesTests(unittest.TestCase):
         stuck_qc = json.loads((self.output / "stuck/qc.json").read_text(encoding="utf-8"))
         self.assertTrue(any("blank_opening" in e for e in stuck_qc["errors"]))
 
+    def test_srt_audit_catches_overlap_and_em_dash_and_passes_clean_cues(self) -> None:
+        clean_srt = self.root / "clean.srt"
+        clean_srt.write_text(
+            "1\n00:00:00,100 --> 00:00:01,200\nFirst clean subtitle line.\n\n"
+            "2\n00:00:01,300 --> 00:00:02,600\nSecond clean subtitle line.\n",
+            encoding="utf-8",
+        )
+        ok_res = self.run_check("--qc", "--qc-strict", "--allow-silent", "--first-frame-min-std", "0", "--srt", str(clean_srt))
+        self.assertEqual(ok_res.returncode, 0, ok_res.stdout + ok_res.stderr)
+        ok_qc = json.loads((self.output / "qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(ok_qc["srt_qc"]["ok"])
+        self.assertEqual(ok_qc["srt_qc"]["cue_count"], 2)
+
+        bad_srt = self.root / "bad.srt"
+        bad_srt.write_text(
+            "1\n00:00:00,200 --> 00:00:01,800\nBad cue \u2014 with forbidden dash.\n\n"
+            "2\n00:00:01,500 --> 00:00:02,500\nOverlapping second cue.\n",
+            encoding="utf-8",
+        )
+        bad_res = subprocess.run(
+            [
+                sys.executable, str(self.script), str(self.video),
+                "-o", str(self.output / "bad_srt"), "--qc", "--qc-strict",
+                "--allow-silent", "--first-frame-min-std", "0", "--srt", str(bad_srt),
+            ],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(bad_res.returncode, 1)
+        bad_qc = json.loads((self.output / "bad_srt/qc.json").read_text(encoding="utf-8"))
+        self.assertTrue(any("srt_overlap" in e for e in bad_qc["errors"]))
+        self.assertTrue(any("srt_em_dash_forbidden" in e for e in bad_qc["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

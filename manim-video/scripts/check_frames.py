@@ -143,6 +143,100 @@ def measure_frame_stats(video: Path, t: float) -> dict[str, float] | None:
     }
 
 
+_SRT_TS_RE = re.compile(r"^(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})")
+
+
+def _srt_sec(h: str, m: str, s: str, ms: str) -> float:
+    return int(h) * 3600.0 + int(m) * 60.0 + int(s) + int(ms) / 1000.0
+
+
+def audit_srt(srt_path: Path, video: Path | None = None, duration: float | None = None, cc_safe_px: int = 160) -> dict[str, Any]:
+    """Audit SRT cue monotonicity, overlaps, reading speed (CPS), em-dashes, and bottom CC safe zone."""
+    raw_text = srt_path.read_text(encoding="utf-8-sig", errors="replace")
+    blocks = re.split(r"\r?\n\s*\r?\n", raw_text.strip())
+    errors: list[str] = []
+    warnings: list[str] = []
+    cues: list[dict[str, Any]] = []
+
+    for idx, blk in enumerate(blocks, start=1):
+        lines = [ln.strip() for ln in blk.splitlines() if ln.strip()]
+        if not lines:
+            continue
+        ts_idx = 1 if (len(lines) >= 2 and _SRT_TS_RE.match(lines[1])) else (0 if _SRT_TS_RE.match(lines[0]) else -1)
+        if ts_idx == -1:
+            errors.append(f"srt_malformed_timestamp: block #{idx}")
+            continue
+        m = _SRT_TS_RE.match(lines[ts_idx])
+        assert m is not None
+        st = _srt_sec(m.group(1), m.group(2), m.group(3), m.group(4))
+        en = _srt_sec(m.group(5), m.group(6), m.group(7), m.group(8))
+        txt_lines = lines[ts_idx + 1 :]
+        txt = "\n".join(txt_lines)
+        if en <= st:
+            errors.append(f"srt_non_positive_duration: cue #{idx} ({st:.2f}s..{en:.2f}s)")
+        if cues and st < cues[-1]["end"] - 0.02:
+            errors.append(f"srt_overlap: cue #{idx} starts at {st:.2f}s before prior end {cues[-1]['end']:.2f}s")
+        if "\u2014" in txt:
+            errors.append(f"srt_em_dash_forbidden: cue #{idx} contains U+2014")
+        if len(txt_lines) > 2:
+            warnings.append(f"srt_multiline_gt2: cue #{idx} has {len(txt_lines)} lines")
+
+        dur = max(0.1, en - st)
+        clean_txt = re.sub(r"<[^>]+>|\s+", "", txt)
+        cjk_chars = sum(1 for ch in clean_txt if ord(ch) >= 0x2E80)
+        cps = len(clean_txt) / dur
+        max_cps = 13.5 if cjk_chars > len(clean_txt) / 2 else 21.0
+        if len(clean_txt) >= 8 and cps > max_cps:
+            warnings.append(f"srt_high_cps: cue #{idx} ({cps:.1f} chars/s > {max_cps:.1f} at {st:.2f}s)")
+        if duration is not None and en > duration + 0.5:
+            warnings.append(f"srt_past_video_end: cue #{idx} ends at {en:.2f}s > video {duration:.2f}s")
+        cues.append({"index": idx, "start": round(st, 3), "end": round(en, 3), "cps": round(cps, 2)})
+
+    cc_clutter_hits: list[dict[str, float]] = []
+    if video is not None and cues and cc_safe_px > 0:
+        dims_s = ffprobe(video, "stream=width,height", "v:0")
+        parts = [p for p in dims_s.replace(",", "x").splitlines()[0].split("x") if p.strip()]
+        if len(parts) >= 2:
+            orig_w, orig_h = int(parts[0]), int(parts[1])
+            band_frac = min(0.35, max(0.08, cc_safe_px / max(1, orig_h)))
+            sw, sh = 160, 90
+            band_y0 = max(0, int(round(sh * (1.0 - band_frac))))
+            step = max(1, len(cues) // 6)
+            for cue in cues[::step][:6]:
+                mid_t = 0.5 * (cue["start"] + cue["end"])
+                if duration is not None and mid_t >= duration:
+                    continue
+                buf = subprocess.check_output(
+                    [
+                        "ffmpeg", "-v", "error", "-ss", f"{max(0.0, mid_t):.3f}", "-i", str(video),
+                        "-frames:v", "1", "-vf", f"scale={sw}:{sh}", "-f", "rawvideo", "-pix_fmt", "gray", "-",
+                    ]
+                )
+                if len(buf) == sw * sh:
+                    grad_sum, cnt = 0.0, 0
+                    for y in range(band_y0, sh - 1):
+                        r0, r1 = y * sw, (y + 1) * sw
+                        for x in range(0, sw - 1):
+                            grad_sum += abs(buf[r0 + x + 1] - buf[r0 + x]) + abs(buf[r1 + x] - buf[r0 + x])
+                            cnt += 1
+                    grad_avg = grad_sum / max(1, cnt)
+                    if grad_avg > 34.0:
+                        cc_clutter_hits.append({"t": round(mid_t, 2), "bottom_band_grad": round(grad_avg, 2)})
+            if cc_clutter_hits:
+                warnings.append(
+                    f"srt_cc_safe_zone_clutter: high visual detail in bottom {cc_safe_px}px band at {[h['t'] for h in cc_clutter_hits]}"
+                )
+
+    return {
+        "srt": str(srt_path),
+        "cue_count": len(cues),
+        "cc_safe_zone_clutter": cc_clutter_hits,
+        "errors": errors,
+        "warnings": warnings,
+        "ok": not errors,
+    }
+
+
 def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespace) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -226,6 +320,12 @@ def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespa
                 f"true_peak_over_ceiling: {tp:.2f} dBTP > {args.max_true_peak:.2f} dBTP"
             )
 
+    if args.srt is not None:
+        srt_res = audit_srt(args.srt, video=video, duration=duration, cc_safe_px=args.cc_safe_px)
+        report["srt_qc"] = srt_res
+        errors.extend(srt_res["errors"])
+        warnings.extend(srt_res["warnings"])
+
     report["errors"] = errors
     report["warnings"] = warnings
     report["ok"] = not errors
@@ -251,8 +351,13 @@ def main() -> None:
     ap.add_argument("--first-frame-min-std", type=float, default=1.5, help="min luma std for opening frame to catch blank solid frames (default 1.5; 0 disables)")
     ap.add_argument("--strict-opening", action="store_true", help="treat a uniform non-black opening frame at t=0.05s as an error instead of checking t=2.0s")
     ap.add_argument("--max-freeze", type=float, default=0.0, help="if >0, warn on frozen mid-video stretches of at least N seconds")
+    ap.add_argument("--srt", type=Path, default=None, help="optional SRT subtitle file to audit overlaps, CPS, em-dashes, and CC safe zone")
+    ap.add_argument("--cc-safe-px", type=int, default=160, help="bottom CC safe-zone height in 1080p pixels when --srt is passed (default 160)")
     ap.add_argument("--json-report", type=Path, default=None, help="write --qc JSON report to this path (default <out>/qc.json)")
     args = ap.parse_args()
+
+    if args.srt is not None and not args.qc:
+        args.qc = True
 
     if args.timings is None and not args.at and not args.qc:
         ap.error("provide a timing file, at least one --at timestamp, or --qc")
