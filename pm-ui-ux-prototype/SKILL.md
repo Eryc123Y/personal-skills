@@ -33,7 +33,7 @@ Before generating any screen:
 2. Pick 1 to 2 real desktop layout/flow references matching the product surface:
    - **Web tools, dashboards, admin/approval consoles**: `Refero`, `Mobbin (Web)`, `SaaSUI`, `SaaSFrame`, `Nicelydone`, `Page Flows`.
    - **Landing pages & showcases**: `Godly`, `Landing.love`, `Curated.design`.
-3. Write a compact `DESIGN.md` brief (visual atmosphere, palette hexes, type scale, density mode, and explicit anti-cliché rules such as avoiding default purple-blue gradients, uniform card grids, and Lorem ipsum).
+3. Write a compact `DESIGN.md` brief (visual atmosphere, palette hexes, type scale, spacing scale with 3-tier bands and grid/gutter rules from `references/design-references.md`, density mode, and explicit anti-cliché rules such as avoiding default purple-blue gradients, flat uniform spacing, nested bordered cards, and Lorem ipsum).
 
 ### 2. Primary Visual & Clickable Flow Path: Google Stitch
 Prefer **Google Stitch** (`stitch.withgoogle.com`, or the official Stitch MCP server `https://stitch.googleapis.com/mcp` when configured) as the primary visual UI design environment:
