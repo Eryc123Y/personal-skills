@@ -1,16 +1,20 @@
 ---
 name: content-publisher
-description: 准备、核对和提交 B 站视频稿件，设置平台原生定时发布，核验合集、字幕、章节与公开结果。仅用于成片发布和稿件状态查询。
+description: 准备、核对和提交多平台视频或图文稿件（B 站、YouTube、小红书/Rednote 及后续扩展平台），管理发布前查重、字幕、章节、台账与公开结果核验。仅用于成片或成套图文的发布执行与状态查询。
 ---
 
-# 内容发布
+# 内容发布（平台无关核心）
 
 ## 先确定发布对象
 
-先确定系列、作品编号、平台、账号、发布版本（正片、切片或图文及语言）。用户只查询时保持只读，按平台和稿件编号核对。当前只支持向 B 站投稿。
+先确定系列、作品编号、平台、账号、发布版本（正片、切片、Shorts 或图文及语言）。用户只查询时保持只读，按平台和稿件编号核对。
 
-- 平台操作读 [B 站](references/platforms/bilibili.md)。仅处理计算数学时读 [计算数学](references/series/numerics.md)，再按该页指向进入对应平台的偏好。
-- 新平台在 `references/platforms/` 添加操作说明。新栏目在 `references/series/` 添加共用约定。同一栏目的平台差异在 `references/series/<系列>/<平台>.md` 单独维护并从栏目页链接。只加载当前组合。
+- 按目标平台按需加载对应操作说明（只加载当前平台，不混读无关渠道）：
+  - B 站：[B 站视频投稿](references/platforms/bilibili.md)
+  - YouTube：[YouTube 视频与 Shorts 发布](references/platforms/youtube.md)
+  - 小红书 / Rednote：[小红书/Rednote 图文发布](references/platforms/rednote.md)
+  - 新增平台：复制 [平台发布模板](references/platforms/_template.md) 并在 `references/platforms/` 添加说明，不修改本核心文件。
+- 仅处理特定系列时再加载对应栏目页（如 [计算数学](references/series/numerics.md)），再按该页指向进入对应平台的偏好。同一栏目的平台差异在 `references/series/<系列>/<平台>.md` 单独维护并从栏目页链接。
 - 明确的本次要求优先。在用户授权范围内，同一账号和版本的具体选择优先于栏目在该平台的偏好，其次才用通用默认值。若目标账号、授权、可见性或时刻不明，不从其他账号或平台补猜。技术限制与用户要求冲突时停止并说明。
 
 ## 操作范围

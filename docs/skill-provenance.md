@@ -37,6 +37,14 @@ historical upstream scripts, templates, prompts, or other resources:
   and script-audit skill covering long-form visual explainers, technical walkthroughs, vertical Shorts,
   short-form talking-head scripts, anti-AI-slop spoken cadence, and TTS hygiene. Reviewed public
   scriptwriting repositories are listed as design references only in `video-scriptwriting/SOURCE.md`.
+- `audience-packaging`, `growth-eaar`, `digital-offer-ops`: independently maintained, platform-agnostic
+  content operations and growth skills using a core `SKILL.md` + pluggable `references/platforms/`
+  adapter pattern (covering Packaging-First hooks and retention audits, 4-stage funnel analytics with
+  EAAR single-variable experiments and pipeline P&L tracking, and tutorial-to-offer digital product
+  packaging with IP/commercial-rights gates). Reviewed public repositories are listed as design
+  references only in each skill's `SOURCE.md`.
+- `content-publisher`: independently maintained multi-platform release verification and publishing
+  router (`references/platforms/` supports Bilibili, YouTube, Rednote, and an extensible template).
 
 The historical installations were associated with `anthropics/skills`,
 `199-biotechnologies/claude-deep-research-skill`, and

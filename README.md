@@ -38,12 +38,15 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 | `academic-writing` | Human-led ML/CV academic writing, Princeton writing-guide rules, six-phase pre-submission audit protocol, deterministic `check_manuscript.py`, and Figure & Table Plan handoff |
 | `typst-writer` | Eric's Typst workflow: Scholia notes, Monash Touying slides, native math, and editable diagrams |
 
-### Video & Publishing
+### Video, Content Growth & Publishing
 | Skill | Purpose |
 |---|---|
 | `manim-video` | Narrated, silent, and host-timed Manim CE or ManimGX animations with Chinese/LaTeX support, verified frames, and automated post-render QC |
 | `video-scriptwriting` | Bilingual (English and Chinese) video scriptwriting and script auditing for long-form visual explainers, technical demos, Shorts, and talking-head videos, with separate language-native standards and TTS hygiene |
-| `content-publisher` | Bilibili video release verification, immediate-public or scheduled submission, series/subtitle/chapter management, and unauthenticated public metadata checks |
+| `audience-packaging` | Platform-agnostic Packaging-First gate, multi-variant title/visual-cover briefs, zero-echo complementarity, and retention beat auditing with pluggable platform cards |
+| `growth-eaar` | Platform-agnostic 4-stage funnel analytics, single-variable EAAR experimentation, channel pruning, and automated pipeline P&L / self-sufficiency tracking |
+| `digital-offer-ops` | Platform-agnostic tutorial-to-offer asset harvesting, course/digital-product positioning, pricing/conversion copy, and IP/commercial-rights gates |
+| `content-publisher` | Platform-agnostic multi-channel release verification (`bilibili`, `youtube`, `rednote`, extensible via `references/platforms/`), pre-upload dedupe, subtitles, chapters, and ledger sync |
 
 ### Course Operations
 | Skill | Purpose |
