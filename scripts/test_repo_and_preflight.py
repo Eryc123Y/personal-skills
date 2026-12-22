@@ -14,6 +14,7 @@ import unittest
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 HYGIENE_SCRIPT = REPO_ROOT / "scripts" / "check_repo_hygiene.py"
 PREFLIGHT_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "typst_preflight.py"
+DECK_CHECK_SCRIPT = REPO_ROOT / "typst-writer" / "scripts" / "typst_deck_check.py"
 
 spec = importlib.util.spec_from_file_location("crh", HYGIENE_SCRIPT)
 assert spec and spec.loader
@@ -127,6 +128,63 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             self.assertFalse(meta_bad["ok"])
             self.assertGreaterEqual(meta_bad["errors"], 3)
             self.assertEqual(len(meta_bad["all_pngs"]), 2)
+
+    @unittest.skipUnless(
+        shutil.which("typst") and shutil.which("uv"),
+        "Requires typst and uv for multi-page slide contact-sheet verification",
+    )
+    def test_typst_deck_check_contact_sheet_and_collision_audit(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            clean_deck = tdir / "clean_deck.typ"
+            clean_deck.write_text(
+                '#set page(width: 480pt, height: 270pt, margin: 24pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 16pt)\n'
+                '= Slide 1: Problem Framing\n\nClean bullet with generous breathing room.\n'
+                '#pagebreak()\n'
+                '= Slide 2: Experimental Results\n\nSecond slide without overlap.\n',
+                encoding="utf-8",
+            )
+            p_ok = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf",
+                    "python", str(DECK_CHECK_SCRIPT), str(clean_deck),
+                    "--mode", "slides", "--json",
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            rep_ok = json.loads(p_ok.stdout)
+            self.assertTrue(rep_ok["ok"])
+            self.assertEqual(rep_ok["pages"], 2)
+            self.assertTrue(pathlib.Path(rep_ok["contact_sheet_png"]).is_file())
+            self.assertEqual(rep_ok["zoom_pngs"], [])
+
+            # Faulty deck: colliding text on Slide 2 -> must exit 1, build contact sheet, and auto-zoom Slide 2.
+            bad_deck = tdir / "colliding_deck.typ"
+            bad_deck.write_text(
+                '#set page(width: 480pt, height: 270pt, margin: 24pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 16pt)\n'
+                '= Slide 1: Clean\n'
+                '#pagebreak()\n'
+                '#place(top + left, dx: 20pt, dy: 40pt)[Overlapping headline alpha]\n'
+                '#place(top + left, dx: 22pt, dy: 41pt)[Colliding headline beta]\n',
+                encoding="utf-8",
+            )
+            p_bad = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf",
+                    "python", str(DECK_CHECK_SCRIPT), str(bad_deck),
+                    "--mode", "slides", "--json",
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_bad.returncode, 1, p_bad.stderr or p_bad.stdout)
+            rep_bad = json.loads(p_bad.stdout)
+            self.assertFalse(rep_bad["ok"])
+            self.assertGreaterEqual(rep_bad["errors"], 1)
+            self.assertTrue(pathlib.Path(rep_bad["contact_sheet_png"]).is_file())
+            self.assertEqual(len(rep_bad["zoom_pngs"]), 1)
 
 
 if __name__ == "__main__":

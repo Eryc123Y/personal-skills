@@ -71,18 +71,15 @@ already owns it or the user explicitly asks to vendor or customize it.
 
 ## Validate both source and rendering
 
-1. Compile the actual entrypoint with `typst compile` and the correct project
-   root.
-2. Read all diagnostics. Fix package resolution failures, unknown functions,
-   missing assets, font warnings that alter the intended design, and overflow
-   introduced by the change.
-3. Render representative pages or slides to PNG and inspect them visually.
-   For multipage output, use a page template such as `page-{p}.png`.
-4. Validate the `.typ` source and generated PDF separately. A clean source
-   parse does not prove good layout, and a rendered PDF does not prove the
-   source follows the requested template conventions.
-5. Keep generated build artifacts out of version control unless the repository
-   intentionally tracks them.
+1. Run the single-command deterministic multi-page auditor + Contact Sheet generator first (compiles `.typ` -> `.pdf`, checks every slide/page via PyMuPDF for text collisions, page-edge clipping, unembedded/Type 3 fonts, font-size floor, and overflow spillover pages, and composites **one** numbered `<stem>_grid.png` Contact Sheet plus selective 220-DPI zooms on any error pages):
+   ```bash
+   uv run --no-project --with pymupdf python <skill-dir>/scripts/typst_deck_check.py deck.typ --mode slides
+   uv run --no-project --with pymupdf python <skill-dir>/scripts/typst_deck_check.py notes.typ --mode notes --zoom 1,3
+   ```
+2. Read all compiler and geometry diagnostics first. Fix package resolution failures, unknown functions, missing assets, font warnings, collisions, and edge clipping before visually inspecting images.
+3. Inspect the single `<stem>_grid.png` Contact Sheet (and `--zoom` crops only for dense or flagged pages) instead of reading `page-1..N.png` sequentially across multiple edit rounds, protecting main-session prompt cache.
+4. Validate the `.typ` source and generated PDF separately. A clean source parse does not prove good layout, and a rendered PDF does not prove the source follows the requested template conventions.
+5. Keep generated build artifacts (`*_grid.png`, `*_p*.png`, temporary PDFs) out of version control unless the repository intentionally tracks them.
 
 ## Bundled examples
 
