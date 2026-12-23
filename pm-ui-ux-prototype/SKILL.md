@@ -33,7 +33,10 @@ Before generating any screen:
 2. Pick 1 to 2 real desktop layout/flow references matching the product surface:
    - **Web tools, dashboards, admin/approval consoles**: `Refero`, `Mobbin (Web)`, `SaaSUI`, `SaaSFrame`, `Nicelydone`, `Page Flows`.
    - **Landing pages & showcases**: `Godly`, `Landing.love`, `Curated.design`.
-3. Write a compact `DESIGN.md` brief (visual atmosphere, palette hexes, type scale, spacing scale with 3-tier bands and grid/gutter rules from `references/design-references.md`, density mode, and explicit anti-cliché rules such as avoiding default purple-blue gradients, flat uniform spacing, nested bordered cards, and Lorem ipsum).
+3. Write a compact `DESIGN.md` brief:
+   - Visual atmosphere, **3 contestable attributes paired with nearby failure modes (anti-attributes)** (e.g., `Exacting` vs `Cold`, `Hospitable` vs `Cute`), and a 1-sentence **remix thesis** (`Typography of A x Color of B x Density of C`) grounded in real references (`>= 30%` non-UI, each with a `Taken:` line).
+   - Palette hexes, type scale, spacing scale with 3-tier bands and grid/gutter rules from `references/design-references.md`, and density mode.
+   - Explicit anti-slop rules ordered **Conceptual > Structural > Visual**: no hollow claims or fake stats/logos, no marketing hero or default 4-KPI row inside an internal dashboard, no question-less decorative charts, no 3-icon-card filler grids, no nested bordered cards, and no Lorem ipsum. Pass the **Mirror Test** (if a neighboring product in the same category would get the exact same layout/palette, change at least one structural or visual decision) before generating screens.
 
 ### 2. Primary Visual & Clickable Flow Path: Google Stitch
 Prefer **Google Stitch** (`stitch.withgoogle.com`, or the official Stitch MCP server `https://stitch.googleapis.com/mcp` when configured) as the primary visual UI design environment:
@@ -46,7 +49,7 @@ Prefer **Google Stitch** (`stitch.withgoogle.com`, or the official Stitch MCP se
 Build a self-contained single-file HTML demo **only** when validating dynamic interaction logic that static or screen-linked Stitch flows cannot prove (for example, live multi-filter tables, approval queue priority shifts, `NULL` vs. `0` metric displays, or multi-step form validation):
 - Store the file in an isolated local prototype folder outside both the Obsidian Vault and production code repositories (for example, a dedicated local scratch/prototype directory configured by the owner). Never dump throwaway `.html` files into the Vault or production repos.
 - Zero build step, zero backend, in-memory realistic domain data (no Lorem ipsum, no dead buttons).
-- Include a compact top/bottom switcher for **2 to 3 named layout/interaction variants** plus quick toggles for **edge states** (`normal`, `empty`, `loading`, `error`, `denied`).
+- Include a compact top/bottom switcher for **2 to 3 named layout/interaction variants** plus quick toggles for **edge states** (`normal`, `worst-case` with long names/emails and `count=1`, `empty`, `loading`, `error`, `denied`). Compare variants from an identical neutral starting state (same data, filters, and selection).
 - Preview via the host built-in browser or inline visual viewer for owner review.
 
 ### 4. Freeze Decisions Back to the Vault PRD & Hand Off
