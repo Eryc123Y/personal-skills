@@ -36,7 +36,9 @@ Read only the reference needed for the current phase:
 | Phase | Read This | Deterministic Tool |
 | :--- | :--- | :--- |
 | Planning, outlining, drafting, passage critique, LaTeX formatting, BibTeX cleanup | [references/princeton-writing-guide.md](references/princeton-writing-guide.md) | `scripts/check_manuscript.py` |
-| Checkpoint 4 exhaustive pre-submission audit (Python + `<= 5`-rule LLM batches + Ref check) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/check_manuscript.py` + `paper-search` / `litscout` |
+| Live official CFP requirements check (with automatic search fallback) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/fetch_venue_rules.py` |
+| Clean build, log summary, full-paper PDF layout, page budget & anonymity audit | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/latex_pdf_preflight.py` |
+| Checkpoint 4 exhaustive pre-submission audit (Python + `<= 5`-rule LLM batches + Ref check) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `check_manuscript.py` + `latex_pdf_preflight.py` + `paper-search` / `litscout` |
 
 ## Standard Workflows
 
@@ -52,15 +54,31 @@ When reviewing human-written text:
 3. Verify `\citet` (sentence subject/component) vs `\citep` (parenthetical) (`C.5`), abbreviation first-use definitions (`L.9`), and consistent simple present tense (`L.7`).
 4. Present edits as **minimal diff suggestions** with an exact Ctrl+F searchable quote so Eric stays in full control.
 
-### Workflow 3: Deterministic Pre-Submission Scan (`check_manuscript.py`)
+### Workflow 3: Deterministic Source & Fact-Ledger Scan (`check_manuscript.py`)
 Run zero-dependency stdlib Python on the `.tex` (or `.md`) manuscript and `.bib` files before every Checkpoint 4 review or submission pass:
 
 ```bash
 python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib
-python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib --json > phase2_python.json
+python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
+  --rules-json /tmp/cfp_rules.json --fact-ledger /tmp/fact_ledger.json --json
 ```
 
-Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`) alongside rule ID and line number so fixes take seconds.
+Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`) alongside rule ID and line number so fixes take seconds. Pass `--anonymous` and repeatable `--require-section "<regex>"` directly when checking without `--rules-json`.
+
+### Workflow 4: Live CFP Requirements Fetch & Full-Paper PDF Preflight
+Never rely on hardcoded yearly venue limits. Fetch the target year's live official CFP first, then run the isolated clean build and full-paper visual/anonymity/page-limit preflight:
+
+```bash
+# 1. Fetch live official CFP constraints (exit 0=ok, 2=partial, 3=fallback_required)
+python3 -B <skill-dir>/scripts/fetch_venue_rules.py --venue icml --year 2027 --out /tmp/cfp_rules.json
+
+# 2. Clean out-of-tree build + compact log summary + PDF layout/font/anonymity/page-limit audit
+uv run --no-project --with pymupdf --with pillow python -B \
+  <skill-dir>/scripts/latex_pdf_preflight.py main.tex --rules-json /tmp/cfp_rules.json
+```
+
+- **Mandatory search fallback (exit `2` or `3`):** If `fetch_venue_rules.py` cannot resolve page limits or anonymity (for example HTTP 403/404, JS-only site, or unpublished future Author Guide), do **not** guess stale numbers. Follow its `suggested_search_queries` via `search_web` or `jina` `read_url` (or check local official `.sty` / project notes) and pass the verified `--page-limit`, `--anonymous`, and `--require-section` flags explicitly.
+- **Read-only audit & Contact Sheet:** Use `--skip-compile --pdf build/main.pdf --log build/main.log` during read-only reviews, and add `--contact-sheet <out_dir>` only when visual page-grid inspection is needed (renders one numbered `_grid.png` plus selective 220-DPI error zooms).
 
 ## Handoff Contract: Figure & Table Plan (to `academic-figures`)
 

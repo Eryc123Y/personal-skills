@@ -15,19 +15,36 @@ Adapted from [zlab-princeton-internal/ai-paper-checking](https://github.com/zlab
 
 ## Six-Phase Audit Pipeline
 
-### Phase 1: Preparation & Compilation Check
+### Phase 1: Live CFP Requirements & Clean Build Preparation
 1. Locate the main `.tex` file containing `\begin{document}`, all `\input` / `\include` files, and all `.bib` files.
-2. Confirm an up-to-date compiled PDF exists (if auditing from the main session, compile with `latexmk -pdf -interaction=nonstopmode <main>.tex` before invoking read-only `research-critic`).
+2. Confirm the current year's official venue requirements without trusting stale memory:
+   - Run `python3 -B <academic-writing-dir>/scripts/fetch_venue_rules.py --venue <venue> --year <year> --out <work>/cfp_rules.json` (or `--url <official_cfp_url>`).
+   - **Mandatory Fallback:** If the command exits `2` (`partial`) or `3` (`fallback_required`), immediately verify the missing constraints yourself via `search_web` / `jina` `read_url` (using the emitted `suggested_search_queries`) and local official `.sty` / project notes, then pass verified `--page-limit`, `--anonymous`, and `--require-section` flags explicitly.
+3. Confirm an up-to-date compiled PDF and `.log` exist (the main session can produce them cleanly via `latex_pdf_preflight.py --copy-pdf ...`, or `latexmk -pdf -interaction=nonstopmode <main>.tex` before invoking read-only `research-critic`).
 
-### Phase 2: Deterministic Python Full-Manuscript Scan (Mandatory First)
-Run the zero-dependency script across all `.tex` and `.bib` files before spending LLM review tokens:
-```bash
-python3 -B <academic-writing-dir>/scripts/check_manuscript.py main.tex --bib refs.bib
-```
-And run `academic-figures/scripts/figcheck.py` on every included vector figure `.pdf` parsed from `\includegraphics`:
-```bash
-uv run --no-project --with pymupdf python <academic-figures-dir>/scripts/figcheck.py fig.pdf --width <slot_pt> --floor 6.5
-```
+### Phase 2: Deterministic Three-Piece Full-Manuscript Scan (Mandatory First)
+Run all three deterministic checks before spending LLM review tokens:
+1. **Source, BibTeX, Anonymity & Fact Ledger (`check_manuscript.py`):**
+   ```bash
+   python3 -B <academic-writing-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
+     --rules-json <work>/cfp_rules.json --fact-ledger <work>/fact_ledger.json
+   ```
+2. **Individual Vector Figure Print Audit (`figcheck.py`):** run on every included vector figure `.pdf` parsed from `\includegraphics`:
+   ```bash
+   uv run --no-project --with pymupdf python -B <academic-figures-dir>/scripts/figcheck.py fig.pdf --width <slot_pt> --floor 6.5
+   ```
+3. **Full-Paper Clean Build, Log Summary & PDF Visual/Anonymity Preflight (`latex_pdf_preflight.py`):**
+   ```bash
+   # Main session (clean out-of-tree compile + audit):
+   uv run --no-project --with pymupdf --with pillow python -B \
+     <academic-writing-dir>/scripts/latex_pdf_preflight.py main.tex --rules-json <work>/cfp_rules.json
+
+   # Read-only research-critic (audit existing PDF + log without writing to repo):
+   uv run --no-project --with pymupdf --with pillow python -B \
+     <academic-writing-dir>/scripts/latex_pdf_preflight.py main.tex \
+     --skip-compile --pdf main.pdf --log main.log --rules-json <work>/cfp_rules.json
+   ```
+   Pass `--contact-sheet <work>/grid` when visual layout balance inspection is needed (produces 1 numbered `_grid.png` + up to 3 error-page zooms instead of sequential per-page PNG reads).
 Record all deterministic FAIL/WARN findings immediately (`phase2_results.md`).
 
 ### Phase 3: Focused Rule-Batch LLM Review (`<= 5` Rules per Batch)

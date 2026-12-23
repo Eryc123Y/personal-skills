@@ -8,9 +8,12 @@ import json
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
+import sys
 import tempfile
 import unittest
+import urllib.error
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -18,6 +21,9 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 HYGIENE_SCRIPT = REPO_ROOT / "scripts" / "check_repo_hygiene.py"
 PREFLIGHT_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "typst_preflight.py"
 DECK_CHECK_SCRIPT = REPO_ROOT / "typst-writer" / "scripts" / "typst_deck_check.py"
+FETCH_CFP_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "fetch_venue_rules.py"
+CHECK_MANUSCRIPT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "check_manuscript.py"
+LATEX_PREFLIGHT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "latex_pdf_preflight.py"
 
 spec = importlib.util.spec_from_file_location("crh", HYGIENE_SCRIPT)
 assert spec and spec.loader
@@ -291,6 +297,315 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             )
             img_ok = vqc.audit_image(img, "youtube-thumb")
             self.assertTrue(img_ok["ok"], img_ok)
+
+    def test_fetch_venue_rules_extraction_and_fallbacks(self) -> None:
+        spec_cfp = importlib.util.spec_from_file_location("fvr", FETCH_CFP_SCRIPT)
+        assert spec_cfp and spec_cfp.loader
+        fvr = importlib.util.module_from_spec(spec_cfp)
+        spec_cfp.loader.exec_module(fvr)
+
+        # 1. Clean extraction with English number words + negative-context filtering + 1-hop link follow
+        pages = {
+            "https://example.conf/Conferences/2027/CallForPapers": (
+                200,
+                "https://example.conf/Conferences/2027/CallForPapers",
+                '<html><title>Conf 2027 CFP</title><body>'
+                '<p>All submissions undergo double-blind review. '
+                'See <a href="/Conferences/2027/AuthorGuidelines">Author Guidelines</a> for length rules.</p>'
+                '</body></html>',
+            ),
+            "https://example.conf/Conferences/2027/AuthorGuidelines": (
+                200,
+                "https://example.conf/Conferences/2027/AuthorGuidelines",
+                "<html><title>Author Guidelines</title><body>"
+                "<p>For the purposes of this policy, a prior publication is a written work longer than four pages.</p>"
+                "<p>Papers are limited to eight pages, including figures and tables.</p>"
+                "<p>During the camera-ready phase the limit increases to ten pages.</p>"
+                "<p>Authors are required to include an Impact Statement and a mandatory LLM Usage Statement.</p>"
+                "</body></html>",
+            ),
+        }
+
+        def mock_ok(url: str, timeout: float):
+            if url in pages:
+                return pages[url]
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+        res_ok = fvr.fetch_venue_requirements(
+            url="https://example.conf/Conferences/2027/CallForPapers",
+            fetcher=mock_ok,
+        )
+        self.assertEqual(res_ok["status"], "ok")
+        self.assertFalse(res_ok["agent_fallback_required"])
+        self.assertEqual(res_ok["extracted"]["main_page_limit"], 8)
+        self.assertTrue(res_ok["extracted"]["double_blind"])
+        labels = {s["label"] for s in res_ok["extracted"]["required_sections"]}
+        self.assertIn("Impact Statement", labels)
+        self.assertIn("LLM Usage Statement", labels)
+
+        # 2. HTTP 403 / 404 failure -> structured fallback_required
+        def mock_403(url: str, timeout: float):
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+
+        res_403 = fvr.fetch_venue_requirements(venue="aaai", year=2027, fetcher=mock_403)
+        self.assertEqual(res_403["status"], "fallback_required")
+        self.assertTrue(res_403["agent_fallback_required"])
+        self.assertTrue(res_403["suggested_search_queries"])
+        self.assertIn("search_web", res_403["fallback_instructions"])
+
+        # 3. JS/anti-bot shell -> fallback_required
+        def mock_js(url: str, timeout: float):
+            return 200, url, "<html><title>Just a moment...</title><body>Checking your browser. Enable JavaScript.</body></html>"
+
+        res_js = fvr.fetch_venue_requirements(url="https://blocked.conf/cfp", fetcher=mock_js)
+        self.assertEqual(res_js["status"], "fallback_required")
+        self.assertTrue(res_js["agent_fallback_required"])
+
+        # 4. Partial extraction (anonymity found, page limit missing) -> partial + fallback required
+        def mock_partial(url: str, timeout: float):
+            body = "<html><title>Partial CFP</title><body><p>" + ("Double-blind reviewing applies to all tracks. " * 10) + "</p></body></html>"
+            return 200, url, body
+
+        res_partial = fvr.fetch_venue_requirements(url="https://partial.conf/cfp", fetcher=mock_partial)
+        self.assertEqual(res_partial["status"], "partial")
+        self.assertTrue(res_partial["agent_fallback_required"])
+        self.assertIn("main_page_limit", res_partial["missing_fields"])
+
+    def test_fetch_venue_rules_live_end_to_end(self) -> None:
+        try:
+            with socket.create_connection(("icml.cc", 443), timeout=3):
+                pass
+        except OSError:
+            self.skipTest("Network unavailable for live CFP end-to-end verification")
+
+        # Live success 1: ICML 2027
+        p_icml = subprocess.run(
+            [sys.executable, "-B", str(FETCH_CFP_SCRIPT), "--venue", "icml", "--year", "2027", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        self.assertEqual(p_icml.returncode, 0, p_icml.stderr or p_icml.stdout)
+        rep_icml = json.loads(p_icml.stdout)
+        self.assertEqual(rep_icml["status"], "ok")
+        self.assertFalse(rep_icml["agent_fallback_required"])
+        self.assertEqual(rep_icml["extracted"]["main_page_limit"], 8)
+        self.assertTrue(rep_icml["extracted"]["double_blind"])
+        self.assertTrue(any(s["label"] == "Impact Statement" for s in rep_icml["extracted"]["required_sections"]))
+
+        # Live success 2: CVPR 2027 (verifies English number words + new LLM Usage Statement)
+        p_cvpr = subprocess.run(
+            [sys.executable, "-B", str(FETCH_CFP_SCRIPT), "--venue", "cvpr", "--year", "2027", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        self.assertEqual(p_cvpr.returncode, 0, p_cvpr.stderr or p_cvpr.stdout)
+        rep_cvpr = json.loads(p_cvpr.stdout)
+        self.assertEqual(rep_cvpr["status"], "ok")
+        self.assertEqual(rep_cvpr["extracted"]["main_page_limit"], 8)
+        self.assertTrue(rep_cvpr["extracted"]["double_blind"])
+        self.assertTrue(any(s["label"] == "LLM Usage Statement" for s in rep_cvpr["extracted"]["required_sections"]))
+
+        # Live fallback path: unpublished future year must cleanly return exit 3 + actionable search queries
+        p_fb = subprocess.run(
+            [sys.executable, "-B", str(FETCH_CFP_SCRIPT), "--venue", "iclr", "--year", "2099", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=25,
+        )
+        self.assertEqual(p_fb.returncode, 3, p_fb.stderr or p_fb.stdout)
+        rep_fb = json.loads(p_fb.stdout)
+        self.assertEqual(rep_fb["status"], "fallback_required")
+        self.assertTrue(rep_fb["agent_fallback_required"])
+        self.assertTrue(rep_fb["suggested_search_queries"])
+
+    def test_check_manuscript_anonymity_rules_json_and_fact_ledger(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            rules_ok = tdir / "rules_ok.json"
+            rules_ok.write_text(
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "agent_fallback_required": False,
+                        "extracted": {
+                            "main_page_limit": 8,
+                            "double_blind": True,
+                            "required_sections": [{"label": "Impact Statement", "pattern": "Impact Statement"}],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{smith2025,\n  title={Clean Paper},\n  booktitle={ICML},\n  year={2025}\n}\n", encoding="utf-8")
+
+            clean_tex = tdir / "clean.tex"
+            clean_tex.write_text(
+                "\\begin{abstract}\nOur method achieves 89.2\\% accuracy.\n\\end{abstract}\n"
+                "\\section{Introduction}\nWe build on prior work \\citep{smith2025}.\n"
+                "Code is at https://anonymous.4open.science/r/demo.\n"
+                "\\begin{table}\\begin{tabular}{lr}Ours & 89.2\\%\\\\\\end{tabular}\\label{tab:main}\\end{table}\n"
+                "Table~\\ref{tab:main} reports the score.\n"
+                "\\section*{Impact Statement}\nSocietal impact discussion.\n",
+                encoding="utf-8",
+            )
+            ledger_ok = tdir / "ledger_ok.json"
+            p_ok = subprocess.run(
+                [
+                    sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT),
+                    str(clean_tex), "--bib", str(bib),
+                    "--rules-json", str(rules_ok),
+                    "--fact-ledger", str(ledger_ok), "--json",
+                ],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            rep_ok = json.loads(p_ok.stdout)
+            self.assertEqual(rep_ok["summary"]["FAIL"], 0)
+            self.assertEqual(rep_ok["fact_ledger_summary"]["abstract_values_not_in_tables"], [])
+
+            leaky_tex = tdir / "leaky.tex"
+            leaky_tex.write_text(
+                "\\begin{abstract}\nOur method reaches 91.4\\% accuracy.\n\\end{abstract}\n"
+                "\\section{Introduction}\nCode at https://github.com/realauthor/private-code.\n"
+                "\\begin{table}\\begin{tabular}{lr}Ours & 89.2\\%\\\\\\end{tabular}\\label{tab:main}\\end{table}\n"
+                "Table~\\ref{tab:main} shows metrics. \\answerTODO{}\n"
+                "\\section*{Acknowledgments}\nFunded by NSF grant 12345.\n",
+                encoding="utf-8",
+            )
+            ledger_bad = tdir / "ledger_bad.json"
+            p_bad = subprocess.run(
+                [
+                    sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT),
+                    str(leaky_tex), "--bib", str(bib),
+                    "--rules-json", str(rules_ok),
+                    "--fact-ledger", str(ledger_bad), "--json",
+                ],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_bad.returncode, 1, p_bad.stderr or p_bad.stdout)
+            rep_bad = json.loads(p_bad.stdout)
+            rules_hit = {f["rule"] for f in rep_bad["findings"]}
+            self.assertIn("ANON.URL", rules_hit)
+            self.assertIn("ANON.ACK", rules_hit)
+            self.assertIn("PLACEHOLDER", rules_hit)
+            self.assertIn("REQ.SECTION", rules_hit)
+            self.assertIn("91.4%", rep_bad["fact_ledger_summary"]["abstract_values_not_in_tables"])
+
+            # Chaining a fallback_required rules bundle must emit CFP.FALLBACK warning
+            rules_fb = tdir / "rules_fb.json"
+            rules_fb.write_text(
+                json.dumps(
+                    {
+                        "status": "fallback_required",
+                        "agent_fallback_required": True,
+                        "missing_fields": ["main_page_limit", "double_blind"],
+                        "suggested_search_queries": ["CONF 2027 call for papers"],
+                        "extracted": {"main_page_limit": None, "double_blind": None, "required_sections": []},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            p_fb = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(clean_tex), "--bib", str(bib), "--rules-json", str(rules_fb), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_fb.returncode, 0, p_fb.stderr or p_fb.stdout)
+            self.assertIn("CFP.FALLBACK", {f["rule"] for f in json.loads(p_fb.stdout)["findings"]})
+
+    @unittest.skipUnless(
+        shutil.which("latexmk") and shutil.which("pdflatex") and shutil.which("uv"),
+        "Requires latexmk, pdflatex, and uv for full LaTeX PDF preflight end-to-end verification",
+    )
+    def test_latex_pdf_preflight_clean_faulty_and_rules_chain(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            clean_dir = tdir / "clean_repo"
+            clean_dir.mkdir()
+            clean_tex = clean_dir / "main.tex"
+            para = "Structured stereo evaluation requires balanced layouts and crisp typography across columns. " * 22
+            clean_tex.write_text(
+                "\\documentclass[twocolumn]{article}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\title{Anonymous Evaluation Draft}\n\\author{Anonymous Authors}\n\\date{}\n"
+                "\\begin{document}\n\\maketitle\n"
+                "\\section{Introduction}\\label{sec:intro}\n" + para + "\n\n" + para + "\n"
+                "\\section{Method}\nAs introduced in Section~\\ref{sec:intro}, " + para + "\n\n" + para + "\n"
+                "\\section*{References}\n[1] Clean Reference Entry.\n"
+                "\\end{document}\n",
+                encoding="utf-8",
+            )
+            copied_pdf = tdir / "clean_copy.pdf"
+            p_ok = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                    "python", "-B", str(LATEX_PREFLIGHT_SCRIPT), str(clean_tex),
+                    "--anonymous", "--page-limit", "2", "--copy-pdf", str(copied_pdf), "--json",
+                ],
+                capture_output=True, text=True, timeout=90,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            rep_ok = json.loads(p_ok.stdout)
+            self.assertTrue(rep_ok["ok"], rep_ok["findings"])
+            # Source repository must remain completely clean (out-of-tree build).
+            self.assertEqual(sorted(p.name for p in clean_dir.iterdir()), ["main.tex"])
+            self.assertTrue(copied_pdf.is_file())
+
+            # Read-only --skip-compile check against the copied PDF
+            p_ro = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                    "python", "-B", str(LATEX_PREFLIGHT_SCRIPT), str(clean_tex),
+                    "--skip-compile", "--pdf", str(copied_pdf), "--anonymous", "--page-limit", "2", "--json",
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_ro.returncode, 0, p_ro.stderr or p_ro.stdout)
+            self.assertTrue(json.loads(p_ro.stdout)["ok"])
+
+            # Faulty manuscript: undefined ref + severe overfull margin protrusion + anon leaks + page limit exceeded
+            bad_dir = tdir / "bad_repo"
+            bad_dir.mkdir()
+            bad_tex = bad_dir / "main.tex"
+            bad_tex.write_text(
+                "\\documentclass{article}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\pdfinfo{/Author (Real Author Name)}\n"
+                "\\begin{document}\n"
+                "\\section{Introduction}\nBroken ref \\ref{sec:does_not_exist}.\n"
+                "\\noindent\\hbox to 9in{\\rule{8.8in}{8pt}}\n"
+                "Source code: https://github.com/realauthor/secret-repo\n"
+                "\\newpage\n"
+                "\\section{Second Page}\nMain body spills onto page two.\n"
+                "\\section*{Acknowledgments}\nThanks to our university lab.\n"
+                "\\end{document}\n",
+                encoding="utf-8",
+            )
+            grid_dir = tdir / "grid_out"
+            p_bad = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                    "python", "-B", str(LATEX_PREFLIGHT_SCRIPT), str(bad_tex),
+                    "--anonymous", "--page-limit", "1", "--contact-sheet", str(grid_dir), "--json",
+                ],
+                capture_output=True, text=True, timeout=90,
+            )
+            self.assertEqual(p_bad.returncode, 1, p_bad.stderr or p_bad.stdout)
+            rep_bad = json.loads(p_bad.stdout)
+            self.assertFalse(rep_bad["ok"])
+            hit_rules = {f["rule"] for f in rep_bad["findings"]}
+            self.assertIn("LOG.UNDEF_REF", hit_rules)
+            self.assertIn("LOG.OVERFULL", hit_rules)
+            self.assertIn("VIS.D1_MARGIN", hit_rules)
+            self.assertIn("PDF.ANON.META", hit_rules)
+            self.assertIn("PDF.ANON.URL", hit_rules)
+            self.assertIn("PDF.ANON.ACK", hit_rules)
+            self.assertIn("PAGE.LIMIT", hit_rules)
+            self.assertTrue(pathlib.Path(rep_bad["contact_sheet_png"]).is_file())
+            self.assertGreaterEqual(len(rep_bad["zoom_pngs"]), 1)
+            self.assertEqual(sorted(p.name for p in bad_dir.iterdir()), ["main.tex"])
 
 
 if __name__ == "__main__":

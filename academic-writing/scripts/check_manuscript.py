@@ -3,13 +3,19 @@
 
 Zero external dependencies (stdlib Python 3.10+). Combines deterministic rules from
 Zhuang Liu Lab's writing-guide / ai-paper-checking (MIT/CC-BY-4.0), K-Dense's
-manuscript lint patterns (MIT), and Eric's zero-em-dash / claim-hygiene rules.
+manuscript lint patterns (MIT), TexAgentBench's anonymity/fact-ledger discipline (MIT),
+and Eric's zero-em-dash / claim-hygiene rules.
+
+All venue-specific yearly rules are runtime-parameterized (`--anonymous`,
+`--require-section`, or `--rules-json` from `fetch_venue_rules.py`) so this
+script never goes stale across conference years.
 
 Every FAIL and WARN finding emits a Ctrl+F searchable string (`Search: "..."`).
 
 Examples:
     python3 -B check_manuscript.py main.tex --bib refs.bib
-    python3 -B check_manuscript.py paper.tex --bib a.bib --bib b.bib --json
+    python3 -B check_manuscript.py main.tex --bib refs.bib --anonymous --require-section "Impact Statement"
+    python3 -B check_manuscript.py main.tex --bib refs.bib --rules-json cfp_rules.json --fact-ledger ledger.json
 """
 
 from __future__ import annotations
@@ -32,8 +38,8 @@ CONTRACTION_RE = re.compile(
     re.IGNORECASE,
 )
 PLACEHOLDER_RE = re.compile(
-    r"(?:\[\[\s*TODO\b|\b(?:TODO|TBD|FIXME|TK)\b|\bX{4,}\b|\blorem ipsum\b|"
-    r"\[\s*(?:insert|add|describe|replace|cite)[^\]]*\])",
+    r"(?:\[\[\s*TODO\b|\\answerTODO\b|\\justificationTODO\b|\b(?:TODO|TBD|FIXME|TK)\b|"
+    r"\bX{4,}\b|\blorem ipsum\b|\[\s*(?:insert|add|describe|replace|cite)[^\]]*\])",
     re.IGNORECASE,
 )
 SELF_PRAISE_RE = re.compile(
@@ -68,6 +74,7 @@ CITEP_SUBJECT_RE = re.compile(
 IN_CITEP_RE = re.compile(r"\b(?:in|of|by|from|following|see|like|as in)\s+\\citep\*?\{")
 SUBSUBSECTION_RE = re.compile(r"\\subsubsection\*?\{([^}]+)\}")
 SECTION_RE = re.compile(r"\\(section|subsection)\*?\{([^}]+)\}")
+HEADING_RE = re.compile(r"\\(?:section|subsection|subsubsection|paragraph)\*?\{([^}]+)\}")
 LABEL_RE = re.compile(r"\\label\{([^}]+)\}")
 REF_RE = re.compile(r"\\(?:c|C|eq|auto|page|v|name)?ref\*?\{([^}]+)\}")
 CITE_KEYS_RE = re.compile(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{([^}]+)\}")
@@ -76,6 +83,35 @@ INCLUDEGRAPHICS_RE = re.compile(r"\\includegraphics(?:\[[^\]]*\])?\{([^}]+)\}")
 ABSTRACT_RE = re.compile(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", re.S)
 BIB_ENTRY_RE = re.compile(r"@([a-zA-Z]+)\s*\{\s*([^,\s]+)\s*,")
 BIB_FIELD_RE = re.compile(r"^\s*([a-zA-Z0-9_-]+)\s*=\s*(.+)$")
+
+# Anonymity and template-hygiene patterns (inspired by TexAgentBench MIT checks).
+CODE_HOST_URL_RE = re.compile(
+    r"https?://(?:www\.)?(?:github|gitlab|bitbucket)\.(?:com|org)/[^\s\}\)\]>\"',;]+",
+    re.IGNORECASE,
+)
+ANON_URL_ALLOW_RE = re.compile(r"(?:anonymous|anon[-_]?repo|example\.com|placeholder|4open\.science)", re.IGNORECASE)
+ACK_HEADING_RE = re.compile(
+    r"(?:\\(?:section|subsection|paragraph)\*?\{\s*acknowledg(?:e)?ments?\s*\}|"
+    r"\\begin\{acknowledg(?:e)?ments?\}|\\acknowledg(?:e)?ments?\b)",
+    re.IGNORECASE,
+)
+GRANT_PHRASE_RE = re.compile(
+    r"\b(?:supported\s+by\s+(?:the\s+)?(?:grant|nsf|arc|nsfc|nih|erc|darpa)|"
+    r"funded\s+by\s+(?:the\s+)?(?:grant|nsf|arc|nsfc|nih|erc)|"
+    r"grant\s+(?:no\.?|number)\s*[A-Za-z0-9-]+|"
+    r"acknowledges?\s+(?:partial\s+)?funding)\b",
+    re.IGNORECASE,
+)
+COMPAT_SHIM_RE = re.compile(
+    r"\\(?:providecommand|newcommand|renewcommand)\s*\{?\s*\\(?:maketitlesupplementary|cvpr|iccv|eccv|icml|neurips)\b",
+    re.IGNORECASE,
+)
+
+# Quantitative number extractor for optional cross-file fact ledger.
+LEDGER_NUM_RE = re.compile(r"(?<![A-Za-z0-9_.\\])[-+]?\d+(?:\.\d+)?(?:\s*\\%|%)?")
+CAPTION_START_RE = re.compile(r"\\caption(?:\[[^\]]*\])?\{")
+TABLE_START_RE = re.compile(r"\\begin\{(?:tabular\*?|tabularx|longtable|table\*?)\}")
+TABLE_END_RE = re.compile(r"\\end\{(?:tabular\*?|tabularx|longtable|table\*?)\}")
 
 
 @dataclass
@@ -134,12 +170,124 @@ def expand_tex_files(main_path: pathlib.Path) -> list[pathlib.Path]:
     return ordered
 
 
-def check_text_files(paths: list[pathlib.Path]) -> tuple[list[Finding], set[str], list[str]]:
+def _is_meaningful_metric_token(tok: str) -> bool:
+    """Keep decimals, percentages, and multi-digit counts; skip trivial indices like 0, 1, 2."""
+    raw = tok.replace("\\%", "%").replace(" ", "")
+    if "%" in raw or "." in raw:
+        return True
+    try:
+        val = abs(int(raw))
+    except ValueError:
+        return False
+    # Skip years (1990-2035) and single-digit numbering indices.
+    if 1990 <= val <= 2035:
+        return False
+    return val >= 10
+
+
+def _norm_metric_token(tok: str) -> str:
+    return tok.replace("\\%", "%").replace(" ", "")
+
+
+def extract_fact_ledger(paths: list[pathlib.Path]) -> dict[str, Any]:
+    """Extract read-only quantitative entries grouped by zone (abstract/table/caption/body)."""
+    entries: list[dict[str, Any]] = []
+    zone_numbers: dict[str, set[str]] = {
+        "abstract": set(),
+        "table": set(),
+        "caption": set(),
+        "body": set(),
+    }
+
+    for path in paths:
+        is_tex = path.suffix.lower() == ".tex"
+        rel = path.name
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        in_abstract = False
+        table_depth = 0
+        in_verbatim = False
+
+        for lineno, raw_line in enumerate(lines, start=1):
+            stripped = raw_line.strip()
+            if is_tex:
+                if re.search(r"\\begin\{(?:verbatim|lstlisting|minted)\}", stripped):
+                    in_verbatim = True
+                    continue
+                if re.search(r"\\end\{(?:verbatim|lstlisting|minted)\}", stripped):
+                    in_verbatim = False
+                    continue
+            if in_verbatim:
+                continue
+
+            line = strip_tex_comment(raw_line) if is_tex else raw_line
+            if not line.strip():
+                continue
+
+            if is_tex:
+                if "\\begin{abstract}" in line:
+                    in_abstract = True
+                if TABLE_START_RE.search(line):
+                    table_depth += 1
+
+            # Strip citation keys and labels so BibTeX years / figure numbers are not counted.
+            cleaned = re.sub(r"\\(?:cite[a-zA-Z]*|label|[a-zA-Z]*ref)\*?\{[^}]*\}", " ", line)
+            nums = [
+                _norm_metric_token(m.group(0))
+                for m in LEDGER_NUM_RE.finditer(cleaned)
+                if _is_meaningful_metric_token(m.group(0))
+            ]
+
+            if nums:
+                if in_abstract:
+                    zone = "abstract"
+                elif CAPTION_START_RE.search(line):
+                    zone = "caption"
+                elif table_depth > 0:
+                    zone = "table"
+                else:
+                    zone = "body"
+                zone_numbers[zone].update(nums)
+                entries.append(
+                    {
+                        "file": rel,
+                        "line": lineno,
+                        "zone": zone,
+                        "values": nums,
+                        "context": line.strip()[:160],
+                    }
+                )
+
+            if is_tex:
+                if "\\end{abstract}" in line:
+                    in_abstract = False
+                if TABLE_END_RE.search(line) and table_depth > 0:
+                    table_depth -= 1
+
+    table_vals = zone_numbers["table"]
+    abstract_unmatched = sorted(zone_numbers["abstract"] - table_vals) if table_vals else []
+    caption_unmatched = sorted(zone_numbers["caption"] - table_vals) if table_vals else []
+
+    return {
+        "schema_version": "fact-ledger/v1",
+        "counts": {z: len(v) for z, v in zone_numbers.items()},
+        "abstract_values_not_in_tables": abstract_unmatched,
+        "caption_values_not_in_tables": caption_unmatched,
+        "entries": entries,
+    }
+
+
+def check_text_files(
+    paths: list[pathlib.Path],
+    *,
+    anonymous: bool = False,
+    require_sections: list[str] | None = None,
+) -> tuple[list[Finding], set[str], list[str]]:
     findings: list[Finding] = []
     labels: dict[str, tuple[str, int]] = {}
     referenced_labels: set[str] = set()
     cited_keys: set[str] = set()
     included_graphics: list[str] = []
+    headings: list[str] = []
 
     # Track section -> subsection list across the whole document for S.12 lone-subsection check.
     sections: list[tuple[str, str, int, list[tuple[str, int]]]] = []
@@ -190,79 +338,214 @@ def check_text_files(paths: list[pathlib.Path]) -> tuple[list[Finding], set[str]
             if not line.strip():
                 continue
 
-            # Placeholders (FAIL)
+            # Placeholders & checklist TODOs (FAIL)
             m = PLACEHOLDER_RE.search(line)
             if m:
                 findings.append(
-                    Finding("FAIL", "PLACEHOLDER", rel, lineno, snippet(line, m.start(), m.end()), f"Unresolved placeholder '{m.group(0)}'.")
+                    Finding(
+                        "FAIL",
+                        "PLACEHOLDER",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Unresolved placeholder '{m.group(0)}'.",
+                    )
                 )
 
             # Em-dashes / triple-dashes (FAIL)
             m = EM_DASH_RE.search(line)
             if m:
                 findings.append(
-                    Finding("FAIL", "F.2", rel, lineno, snippet(line, m.start(), m.end()), "Em-dash or triple-dash detected; replace with comma, colon, parentheses, or shorter sentence.")
+                    Finding(
+                        "FAIL",
+                        "F.2",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        "Em-dash or triple-dash detected; replace with comma, colon, parentheses, or shorter sentence.",
+                    )
                 )
 
             # Contractions (FAIL)
             m = CONTRACTION_RE.search(line)
             if m:
                 findings.append(
-                    Finding("FAIL", "L.8", rel, lineno, snippet(line, m.start(), m.end()), f"Contraction '{m.group(0)}' in academic prose; expand to full form.")
+                    Finding(
+                        "FAIL",
+                        "L.8",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Contraction '{m.group(0)}' in academic prose; expand to full form.",
+                    )
                 )
 
             # Self-praise adjectives (WARN)
             for m in SELF_PRAISE_RE.finditer(line):
                 findings.append(
-                    Finding("WARN", "L.2", rel, lineno, snippet(line, m.start(), m.end()), f"Self-praise / promotional adjective '{m.group(0)}'; replace with concrete evidence or neutral phrasing.")
+                    Finding(
+                        "WARN",
+                        "L.2",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Self-praise / promotional adjective '{m.group(0)}'; replace with concrete evidence or neutral phrasing.",
+                    )
                 )
 
             # AI clichés (WARN)
             for m in AI_CLICHE_RE.finditer(line):
                 findings.append(
-                    Finding("WARN", "L.6", rel, lineno, snippet(line, m.start(), m.end()), f"AI-sounding cliché '{m.group(0)}'; replace with plain, specific wording.")
+                    Finding(
+                        "WARN",
+                        "L.6",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"AI-sounding cliche '{m.group(0)}'; replace with plain, specific wording.",
+                    )
                 )
 
             # Overstatement triggers (WARN)
             for m in OVERCLAIM_RE.finditer(line):
                 findings.append(
-                    Finding("WARN", "G.5", rel, lineno, snippet(line, m.start(), m.end()), f"Potential overclaim trigger '{m.group(0)}'; verify scope conditions and rigorous hedging.")
+                    Finding(
+                        "WARN",
+                        "G.5",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Potential overclaim trigger '{m.group(0)}'; verify scope conditions and rigorous hedging.",
+                    )
                 )
 
             # Uncited "widely believed / commonly assumed" (WARN)
             m = UNCITED_ASSUMPTION_RE.search(line)
             if m and "\\cite" not in line:
                 findings.append(
-                    Finding("WARN", "L.5", rel, lineno, snippet(line, m.start(), m.end()), f"Uncited assumption claim '{m.group(0)}'; add citations or rephrase.")
+                    Finding(
+                        "WARN",
+                        "L.5",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Uncited assumption claim '{m.group(0)}'; add citations or rephrase.",
+                    )
                 )
 
             # i.e. / e.g. missing trailing comma (WARN)
             m = IE_EG_NO_COMMA_RE.search(line)
             if m:
                 findings.append(
-                    Finding("WARN", "L.10", rel, lineno, snippet(line, m.start(), m.end()), f"Missing comma after '{m.group(0)}' (use 'e.g.,' or 'i.e.,').")
+                    Finding(
+                        "WARN",
+                        "L.10",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        f"Missing comma after '{m.group(0)}' (use 'e.g.,' or 'i.e.,').",
+                    )
                 )
 
+            # Double-blind anonymity checks (opt-in via --anonymous or --rules-json)
+            if anonymous:
+                for um in CODE_HOST_URL_RE.finditer(line):
+                    url_val = um.group(0)
+                    if not ANON_URL_ALLOW_RE.search(url_val):
+                        findings.append(
+                            Finding(
+                                "FAIL",
+                                "ANON.URL",
+                                rel,
+                                lineno,
+                                snippet(line, um.start(), um.end()),
+                                f"Potentially non-anonymous repository URL '{url_val}' in double-blind mode.",
+                            )
+                        )
+                am = ACK_HEADING_RE.search(line)
+                if am:
+                    findings.append(
+                        Finding(
+                            "FAIL",
+                            "ANON.ACK",
+                            rel,
+                            lineno,
+                            snippet(line, am.start(), am.end()),
+                            "Acknowledgments block is active in double-blind submission mode.",
+                        )
+                    )
+                gm = GRANT_PHRASE_RE.search(line)
+                if gm:
+                    findings.append(
+                        Finding(
+                            "WARN",
+                            "ANON.GRANT",
+                            rel,
+                            lineno,
+                            snippet(line, gm.start(), gm.end()),
+                            f"Potential funding/grant disclosure '{gm.group(0)}' in double-blind mode.",
+                        )
+                    )
+
             if not is_tex:
+                # Collect Markdown headings too for --require-section support.
+                md_h = re.match(r"^#{1,4}\s+(.+)$", stripped)
+                if md_h:
+                    headings.append(md_h.group(1).strip())
                 continue
+
+            # Template compatibility shims masking venue macros (WARN)
+            cm_shim = COMPAT_SHIM_RE.search(line)
+            if cm_shim:
+                findings.append(
+                    Finding(
+                        "WARN",
+                        "TEX.SHIM",
+                        rel,
+                        lineno,
+                        snippet(line, cm_shim.start(), cm_shim.end()),
+                        "Template macro shim detected; migrate cleanly to the target official style file instead of masking.",
+                    )
+                )
 
             # Missing space before \cite (FAIL)
             m = MISSING_CITE_SPACE_RE.search(line)
             if m:
                 findings.append(
-                    Finding("FAIL", "C.8", rel, lineno, snippet(line, m.start(), m.end()), "Missing space (or '~') before citation command.")
+                    Finding(
+                        "FAIL",
+                        "C.8",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        "Missing space (or '~') before citation command.",
+                    )
                 )
 
             # \citep used as sentence subject or after preposition (WARN)
             m = CITEP_SUBJECT_RE.search(line)
             if m:
                 findings.append(
-                    Finding("WARN", "C.5", rel, lineno, snippet(line, m.start(), m.end()), "Parenthetical \\citep appears to act as sentence subject; switch to \\citet.")
+                    Finding(
+                        "WARN",
+                        "C.5",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        "Parenthetical \\citep appears to act as sentence subject; switch to \\citet.",
+                    )
                 )
             m = IN_CITEP_RE.search(line)
             if m:
                 findings.append(
-                    Finding("WARN", "C.5", rel, lineno, snippet(line, m.start(), m.end()), "Parenthetical \\citep directly follows a preposition (e.g., 'in \\citep{...}'); verify if \\citet is needed.")
+                    Finding(
+                        "WARN",
+                        "C.5",
+                        rel,
+                        lineno,
+                        snippet(line, m.start(), m.end()),
+                        "Parenthetical \\citep directly follows a preposition (e.g., 'in \\citep{...}'); verify if \\citet is needed.",
+                    )
                 )
 
             # \subsubsection (WARN, S.12)
@@ -271,6 +554,10 @@ def check_text_files(paths: list[pathlib.Path]) -> tuple[list[Finding], set[str]
                 findings.append(
                     Finding("WARN", "S.12", rel, lineno, m.group(0), "Avoid \\subsubsection; use \\paragraph{} instead.")
                 )
+
+            # Collect all headings for --require-section checks
+            for hm in HEADING_RE.finditer(line):
+                headings.append(hm.group(1).strip())
 
             # Section / subsection tracking for lone subsection (S.12)
             sm = SECTION_RE.search(line)
@@ -287,7 +574,14 @@ def check_text_files(paths: list[pathlib.Path]) -> tuple[list[Finding], set[str]
                 lbl = lm.group(1).strip()
                 if lbl in labels:
                     findings.append(
-                        Finding("FAIL", "LABEL", rel, lineno, lm.group(0), f"Duplicate \\label{{{lbl}}} (first defined in {labels[lbl][0]}:{labels[lbl][1]}).")
+                        Finding(
+                            "FAIL",
+                            "LABEL",
+                            rel,
+                            lineno,
+                            lm.group(0),
+                            f"Duplicate \\label{{{lbl}}} (first defined in {labels[lbl][0]}:{labels[lbl][1]}).",
+                        )
                     )
                 else:
                     labels[lbl] = (rel, lineno)
@@ -316,6 +610,21 @@ def check_text_files(paths: list[pathlib.Path]) -> tuple[list[Finding], set[str]
                     sub_line,
                     f"\\subsection{{{sub_title}}}",
                     f"Section '{sec_title}' (line {sec_line}) has only one lone subsection '{sub_title}'; merge into section or split into >= 2 subsections.",
+                )
+            )
+
+    # Required section checks (from --require-section or --rules-json)
+    for req_pat in require_sections or []:
+        rx = re.compile(req_pat, re.IGNORECASE)
+        if not any(rx.search(h) for h in headings):
+            findings.append(
+                Finding(
+                    "FAIL",
+                    "REQ.SECTION",
+                    paths[0].name,
+                    1,
+                    req_pat,
+                    f"Required section/statement matching '{req_pat}' was not found in manuscript headings.",
                 )
             )
 
@@ -457,30 +766,105 @@ def check_bib_files(bib_paths: list[pathlib.Path], cited_keys: set[str]) -> list
     return findings
 
 
-def main() -> int:
+def _load_rules_json(path: pathlib.Path) -> tuple[bool, list[str], Finding | None]:
+    """Load live-fetched CFP rules bundle emitted by fetch_venue_rules.py."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    ext = data.get("extracted", {})
+    anon = bool(ext.get("double_blind") is True)
+    req_secs = [s["pattern"] for s in ext.get("required_sections", []) if s.get("pattern")]
+    warn: Finding | None = None
+    if data.get("agent_fallback_required"):
+        missing = ", ".join(data.get("missing_fields", [])) or "unknown"
+        queries = "; ".join(data.get("suggested_search_queries", [])[:2])
+        warn = Finding(
+            "WARN",
+            "CFP.FALLBACK",
+            path.name,
+            1,
+            str(data.get("status", "fallback_required")),
+            f"Rules bundle needs live agent search fallback (missing: {missing}). Search: {queries}",
+        )
+    return anon, req_secs, warn
+
+
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("manuscript", type=pathlib.Path, help="Main .tex or .md manuscript file")
     ap.add_argument("--bib", action="append", default=[], type=pathlib.Path, help="BibTeX file(s) to check (repeatable)")
+    ap.add_argument("--anonymous", action="store_true", help="Enable double-blind anonymity leak checks")
+    ap.add_argument("--no-anonymous", action="store_true", help="Force-disable anonymity checks even if enabled in --rules-json")
+    ap.add_argument(
+        "--require-section",
+        action="append",
+        default=[],
+        help="Case-insensitive regex for a required manuscript heading (repeatable, e.g. 'Impact Statement')",
+    )
+    ap.add_argument(
+        "--rules-json",
+        type=pathlib.Path,
+        default=None,
+        help="Optional JSON rules bundle emitted by fetch_venue_rules.py",
+    )
+    ap.add_argument(
+        "--fact-ledger",
+        type=pathlib.Path,
+        default=None,
+        help="Optional output JSON path for cross-file quantitative fact ledger",
+    )
     ap.add_argument("--json", action="store_true", help="Emit JSON report")
     ap.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on warnings as well as failures")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if not args.manuscript.is_file():
         sys.exit(f"Manuscript file not found: {args.manuscript}")
 
+    anonymous = args.anonymous
+    require_sections = list(args.require_section)
+    preamble_findings: list[Finding] = []
+
+    if args.rules_json is not None:
+        if not args.rules_json.is_file():
+            sys.exit(f"Rules JSON not found: {args.rules_json}")
+        r_anon, r_secs, r_warn = _load_rules_json(args.rules_json)
+        if r_anon and not args.no_anonymous:
+            anonymous = True
+        for pat in r_secs:
+            if pat not in require_sections:
+                require_sections.append(pat)
+        if r_warn is not None:
+            preamble_findings.append(r_warn)
+    if args.no_anonymous:
+        anonymous = False
+
     tex_files = expand_tex_files(args.manuscript)
-    findings, cited_keys, graphics = check_text_files(tex_files)
+    findings, cited_keys, graphics = check_text_files(
+        tex_files,
+        anonymous=anonymous,
+        require_sections=require_sections,
+    )
+    findings = preamble_findings + findings
 
     bib_paths = [p.resolve() for p in args.bib]
     if not bib_paths:
         bib_paths = sorted(args.manuscript.resolve().parent.glob("*.bib"))
     findings.extend(check_bib_files(bib_paths, cited_keys))
 
+    ledger: dict[str, Any] | None = None
+    if args.fact_ledger is not None:
+        ledger = extract_fact_ledger(tex_files)
+        args.fact_ledger.parent.mkdir(parents=True, exist_ok=True)
+        args.fact_ledger.write_text(json.dumps(ledger, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
     counts = collections.Counter(f.level for f in findings)
     report: dict[str, Any] = {
         "files_checked": [str(p) for p in tex_files],
         "bib_files_checked": [str(p) for p in bib_paths],
         "graphics_referenced": graphics,
+        "options": {
+            "anonymous": anonymous,
+            "require_sections": require_sections,
+            "rules_json": str(args.rules_json) if args.rules_json else None,
+        },
         "summary": {
             "FAIL": counts["FAIL"],
             "WARN": counts["WARN"],
@@ -488,6 +872,13 @@ def main() -> int:
         },
         "findings": [asdict(f) for f in findings],
     }
+    if ledger is not None:
+        report["fact_ledger_summary"] = {
+            "path": str(args.fact_ledger),
+            "counts": ledger["counts"],
+            "abstract_values_not_in_tables": ledger["abstract_values_not_in_tables"],
+            "caption_values_not_in_tables": ledger["caption_values_not_in_tables"],
+        }
 
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -497,7 +888,13 @@ def main() -> int:
             f"{len(graphics)} figure include(s) -> FAIL={counts['FAIL']} WARN={counts['WARN']} INFO={counts['INFO']}"
         )
         for f in findings:
-            print(f"  [{f.level:4s}] {f.rule:11s} {f.file}:{f.line} | Search: \"{f.search}\" | {f.message}")
+            print(f"  [{f.level:4s}] {f.rule:12s} {f.file}:{f.line} | Search: \"{f.search}\" | {f.message}")
+        if ledger is not None:
+            print(
+                f"  fact_ledger saved: {args.fact_ledger} "
+                f"(abstract={ledger['counts']['abstract']}, table={ledger['counts']['table']}, "
+                f"caption={ledger['counts']['caption']}, body={ledger['counts']['body']})"
+            )
 
     if counts["FAIL"] > 0 or (args.fail_on_warn and counts["WARN"] > 0):
         return 1
