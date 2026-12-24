@@ -23,7 +23,7 @@ Rewrite changed bullets in place and archive superseded entries to `99 Archive/P
 ## Weekly Vault Health (on demand)
 
 1. Run the route-aware health checker read-only:
-   `python3 ~/.local/share/eric-ops/scripts/vault_health.py --path "/Users/eric/Documents/Obsidian Vault" --json`
+   `python3 ~/.local/share/eric-ops/scripts/vault_health.py --path "$HOME/Documents/Obsidian Vault" --json`
 2. Run `python3 ~/.local/share/eric-ops/scripts/brain_pulse.py --brief` for hub sizes and overdue Board counts.
 3. Verify `03 Research/` and `04 Knowledge/` compliance against `00 System/Knowledge Classification Contract.md` and map coverage (`Paper Map`, `Concept Map`).
 4. Treat checker output as review candidates. Apply only clearly safe metadata/map/broken-link fixes when repair is authorized; never delete or merge notes without approval.

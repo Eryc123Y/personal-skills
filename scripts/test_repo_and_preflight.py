@@ -229,6 +229,38 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
         self.assertEqual(len(res_risk["hygiene_findings"]["unjustified_ignores"]), 1)
         self.assertEqual(len(res_risk["hygiene_findings"]["em_dashes"]), 1)
 
+        # Regression (P0-2): deleting an authorization check must NEVER qualify for fast-track!
+        del_auth_diff = (
+            "diff --git a/src/auth.py b/src/auth.py\n"
+            "--- a/src/auth.py\n"
+            "+++ b/src/auth.py\n"
+            "@@ -10,2 +10,0 @@\n"
+            "-def guard(req):\n"
+            "-    authorize(req)\n"
+        )
+        res_del_auth = prp.analyze_diff_text(del_auth_diff)
+        self.assertFalse(res_del_auth["fast_track_eligible"])
+        self.assertGreaterEqual(res_del_auth["handwritten_code_loc"], 2)
+        self.assertIn("auth_or_permissions", res_del_auth["high_risk_touches"])
+
+        # Regression (P0-2): whole deployment file deletion (`+++ /dev/null`) must be caught!
+        del_deploy_diff = (
+            "diff --git a/deploy/prod.sh b/deploy/prod.sh\n"
+            "deleted file mode 100755\n"
+            "--- a/deploy/prod.sh\n"
+            "+++ /dev/null\n"
+            "@@ -1,2 +0,0 @@\n"
+            "-#!/bin/sh\n"
+            "-echo deploy\n"
+        )
+        res_del_deploy = prp.analyze_diff_text(del_deploy_diff)
+        self.assertFalse(res_del_deploy["fast_track_eligible"])
+        self.assertIn("deploy/prod.sh", res_del_deploy["deleted_files"])
+        self.assertIn("deployment_or_ci", res_del_deploy["high_risk_touches"])
+
+        # Empty diff must not silently certify fast-track
+        self.assertFalse(prp.analyze_diff_text("")["fast_track_eligible"])
+
     def test_exp_diff_denominator_nan_and_proxy_tagging(self) -> None:
         exp_script = REPO_ROOT / "research-status" / "scripts" / "exp_diff.py"
         spec_ed = importlib.util.spec_from_file_location("expd", exp_script)
@@ -242,11 +274,18 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
         self.assertTrue(rep_ok["comparable"])
         self.assertTrue(any(d["diagnostic_proxy_only"] for d in rep_ok["deltas"]))
 
-        child_bad = {"dataset": "ScanNet", "split": "val", "n_samples": 180, "metrics": {"psnr": float("nan")}}
+        child_bad = {"dataset": "ScanNet", "split": "val", "n_samples": 180, "metrics": {"psnr": float("nan"), "absrel": 0.085}}
         rep_bad = expd.compare_bundles(parent, child_bad)
         self.assertFalse(rep_bad["comparable"])
         self.assertEqual(len(rep_bad["comparability_mismatches"]), 1)
         self.assertEqual(len(rep_bad["non_finite_alerts"]), 1)
+
+        # Regression (P1-4): disjoint bundles with list NaN and missing denominator must NEVER certify comparable=True
+        rep_disjoint = expd.compare_bundles({"n": 1}, {"x": ["NaN"]})
+        self.assertFalse(rep_disjoint["comparable"])
+        self.assertTrue(any("missing on one side" in m for m in rep_disjoint["comparability_mismatches"]))
+        self.assertTrue(any("no_shared_metrics" in m for m in rep_disjoint["comparability_mismatches"]))
+        self.assertTrue(any("x[0]=NaN" in a for a in rep_disjoint["non_finite_alerts"]))
 
     def test_metrics_digest_cohort_median_and_unavailable_preservation(self) -> None:
         md_script = REPO_ROOT / "growth-eaar" / "scripts" / "metrics_digest.py"
@@ -283,6 +322,31 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
         fail_copy = vqc.audit_copy(bad_copy, "rednote", cover_text="这是一个远远超过二十个加权字符上限的小红书违规长标题测试案例")
         self.assertFalse(fail_copy["ok"])
         self.assertGreaterEqual(len(fail_copy["errors"]), 3)
+
+        # Regression (P1-3): sectioned `# 标题\n<actual title>\n\n# 正文\n<body>` must inspect real title, not "标题"
+        sectioned_bad = "# 标题\n这是一个超过二十四个中文字符的小红书违规超长标题测试\n\n# 正文\n干货总结。\n\n#数学 #科研 #AI\n"
+        res_sec_bad = vqc.audit_copy(sectioned_bad, "rednote")
+        self.assertFalse(res_sec_bad["ok"])
+        self.assertNotEqual(res_sec_bad["metrics"]["title"], "标题")
+        self.assertGreater(res_sec_bad["metrics"]["weighted_title_len"], 20.0)
+
+        sectioned_ok = "# 标题\n矩阵特征值失稳的三个直觉\n\n# 正文\n两张图讲清谱半径判据。\n\n#计算数学 #线性代数 #机器学习\n"
+        res_sec_ok = vqc.audit_copy(sectioned_ok, "rednote")
+        self.assertTrue(res_sec_ok["ok"], res_sec_ok)
+        self.assertEqual(res_sec_ok["metrics"]["title"], "矩阵特征值失稳的三个直觉")
+
+        # Regression (P1-14): check_frames.audit_srt must reject empty SRT files
+        cf_script = REPO_ROOT / "manim-video" / "scripts" / "check_frames.py"
+        spec_cf = importlib.util.spec_from_file_location("chkf", cf_script)
+        assert spec_cf and spec_cf.loader
+        chkf = importlib.util.module_from_spec(spec_cf)
+        spec_cf.loader.exec_module(chkf)
+        with tempfile.TemporaryDirectory() as td_srt:
+            empty_srt = pathlib.Path(td_srt) / "empty.srt"
+            empty_srt.write_text("\n", encoding="utf-8")
+            srt_res = chkf.audit_srt(empty_srt)
+            self.assertFalse(srt_res["ok"])
+            self.assertIn("srt_empty", " ".join(srt_res["errors"]))
 
         with tempfile.TemporaryDirectory() as td:
             img = pathlib.Path(td) / "cover.png"

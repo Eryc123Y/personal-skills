@@ -72,25 +72,47 @@ def _flatten_metrics(obj: Any, prefix: str = "") -> tuple[dict[str, float], list
                     nums[key] = fv
             elif isinstance(v, str) and v.strip().lower() in ("nan", "inf", "-inf", "+inf"):
                 non_finite.append(f"{key}={v}")
-            elif isinstance(v, dict):
+            elif isinstance(v, (dict, list, tuple)):
                 sub_n, sub_nf = _flatten_metrics(v, key)
+                nums.update(sub_n)
+                non_finite.extend(sub_nf)
+    elif isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            key = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
+            if isinstance(item, bool) or item is None:
+                continue
+            if isinstance(item, (int, float)):
+                fv = float(item)
+                if not math.isfinite(fv):
+                    non_finite.append(f"{key}={item}")
+                else:
+                    nums[key] = fv
+            elif isinstance(item, str) and item.strip().lower() in ("nan", "inf", "-inf", "+inf"):
+                non_finite.append(f"{key}={item}")
+            elif isinstance(item, (dict, list, tuple)):
+                sub_n, sub_nf = _flatten_metrics(item, key)
                 nums.update(sub_n)
                 non_finite.extend(sub_nf)
     return nums, non_finite
 
 
 def _extract_key_ci(bundle: dict[str, Any], candidates: tuple[str, ...]) -> dict[str, Any]:
+    """Extract all occurrences using full qualified paths so nested fields never collide."""
     found: dict[str, Any] = {}
 
-    def _walk(d: Any) -> None:
-        if not isinstance(d, dict):
-            return
-        for k, v in d.items():
-            kl = str(k).lower()
-            if kl in candidates and kl not in found and not isinstance(v, (dict, list)):
-                found[kl] = v
-            elif isinstance(v, dict):
-                _walk(v)
+    def _walk(d: Any, prefix: str = "") -> None:
+        if isinstance(d, dict):
+            for k, v in d.items():
+                kl = str(k).lower()
+                qpath = f"{prefix}.{kl}" if prefix else kl
+                if kl in candidates and not isinstance(v, (dict, list)):
+                    found[qpath] = v
+                elif isinstance(v, (dict, list)):
+                    _walk(v, qpath)
+        elif isinstance(d, list):
+            for idx, item in enumerate(d):
+                if isinstance(item, (dict, list)):
+                    _walk(item, f"{prefix}[{idx}]")
 
     _walk(bundle)
     return found
@@ -106,11 +128,16 @@ def compare_bundles(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, 
     c_meta = _extract_key_ci(child, META_PARITY_KEYS)
 
     mismatches: list[str] = []
-    for k in sorted(set(p_denoms) & set(c_denoms)):
-        if p_denoms[k] != c_denoms[k]:
+    # Compare union of denominators so missing denominator on either side is flagged!
+    for k in sorted(set(p_denoms) | set(c_denoms)):
+        if k not in p_denoms or k not in c_denoms:
+            mismatches.append(f"denominator `{k}` missing on one side: parent={p_denoms.get(k)} vs child={c_denoms.get(k)}")
+        elif p_denoms[k] != c_denoms[k]:
             mismatches.append(f"denominator `{k}` mismatch: parent={p_denoms[k]} vs child={c_denoms[k]}")
-    for k in sorted(set(p_meta) & set(c_meta)):
-        if str(p_meta[k]).strip() != str(c_meta[k]).strip():
+    for k in sorted(set(p_meta) | set(c_meta)):
+        if k not in p_meta or k not in c_meta:
+            mismatches.append(f"metadata `{k}` missing on one side: parent={p_meta.get(k)} vs child={c_meta.get(k)}")
+        elif str(p_meta[k]).strip() != str(c_meta[k]).strip():
             mismatches.append(f"metadata `{k}` mismatch: parent={p_meta[k]} vs child={c_meta[k]}")
 
     p_seeds = parent.get("seeds") or parent.get("seed")
@@ -122,7 +149,8 @@ def compare_bundles(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, 
     deltas: list[dict[str, Any]] = []
     has_proxy = False
     for k in shared_keys:
-        if k.split(".")[-1].lower() in DENOMINATOR_KEYS or k.split(".")[-1].lower() == "seed":
+        leaf = k.split(".")[-1].split("[")[0].lower()
+        if leaf in DENOMINATOR_KEYS or leaf == "seed":
             continue
         pv = p_nums[k]
         cv = c_nums[k]
@@ -143,8 +171,11 @@ def compare_bundles(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, 
             }
         )
 
+    if len(deltas) == 0:
+        mismatches.append("no_shared_metrics: parent and child have 0 overlapping numeric metrics")
+
     non_finite_all = [f"parent:{x}" for x in p_nf] + [f"child:{x}" for x in c_nf]
-    comparable = (len(mismatches) == 0) and (len(non_finite_all) == 0)
+    comparable = (len(mismatches) == 0) and (len(non_finite_all) == 0) and (len(deltas) > 0)
 
     return {
         "comparable": comparable,
@@ -180,8 +211,15 @@ def main() -> int:
             print(json.dumps(out, ensure_ascii=False, indent=2))
             return 1 if args.strict else 0
         raw = json.loads(proc.stdout)
-        p_bundle = raw.get("parent") or (raw[0] if isinstance(raw, list) and len(raw) >= 2 else {})
-        c_bundle = raw.get("child") or (raw[1] if isinstance(raw, list) and len(raw) >= 2 else {})
+        if isinstance(raw, dict):
+            p_bundle = raw.get("parent") if isinstance(raw.get("parent"), dict) else {}
+            c_bundle = raw.get("child") if isinstance(raw.get("child"), dict) else {}
+        elif isinstance(raw, list) and len(raw) >= 2 and isinstance(raw[0], dict) and isinstance(raw[1], dict):
+            p_bundle, c_bundle = raw[0], raw[1]
+        else:
+            out = {"comparable": False, "status": "invalid_orx_metrics_payload", "payload_type": type(raw).__name__}
+            print(json.dumps(out, ensure_ascii=False, indent=2))
+            return 1 if args.strict else 0
     else:
         if not args.parent or not args.child:
             ap.error("Provide <parent> <child> paths or --orx-runs PARENT_RUN_ID CHILD_RUN_ID")

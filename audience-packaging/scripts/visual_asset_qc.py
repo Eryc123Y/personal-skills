@@ -208,16 +208,50 @@ def utf16_units(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
+_SECTION_TITLE_RE = re.compile(r"^#+\s*(?:标题|title)\s*$", re.I)
+_SECTION_BODY_RE = re.compile(r"^#+\s*(?:正文|内容|文案|body|caption|tags?|标签|话题)\s*$", re.I)
+_INLINE_TITLE_RE = re.compile(r"^(?:标题|title)\s*[:：]\s*(.+)$", re.I)
+
+
 def _extract_title_and_body(md_text: str) -> tuple[str, str]:
+    """Parse both `# Title\\nBody` and sectioned `# 标题\\n<title>\\n# 正文\\n<body>` captions."""
     lines = [ln.rstrip() for ln in md_text.strip().splitlines()]
     if not lines:
         return "", ""
+
+    # 1. Check for sectioned caption format (`# 标题` followed by actual title on next lines)
+    for idx, raw in enumerate(lines):
+        s = raw.strip()
+        if not s:
+            continue
+        if _SECTION_TITLE_RE.match(s):
+            title_parts: list[str] = []
+            body_lines: list[str] = []
+            in_body = False
+            for sub in lines[idx + 1 :]:
+                st = sub.strip()
+                if not in_body and (_SECTION_BODY_RE.match(st) or st.startswith("#")):
+                    in_body = True
+                    continue
+                if in_body:
+                    if _SECTION_BODY_RE.match(st):
+                        continue
+                    body_lines.append(sub)
+                elif st:
+                    title_parts.append(st)
+            return " ".join(title_parts).strip(), "\n".join(body_lines).strip()
+        break
+
+    # 2. Inline `标题：...` or Markdown heading `# <actual title>`
     first = lines[0].strip()
-    m = re.match(r"^(?:#+\s*|标题\s*[:：]\s*|Title\s*[:：]\s*)(.+)$", first, re.I)
-    if m:
-        title = m.group(1).strip()
-        body = "\n".join(lines[1:]).strip()
-        return title, body
+    m_in = _INLINE_TITLE_RE.match(first)
+    if m_in:
+        body_lines = [ln for ln in lines[1:] if not _SECTION_BODY_RE.match(ln.strip())]
+        return m_in.group(1).strip(), "\n".join(body_lines).strip()
+    m_h = re.match(r"^#+\s+(.+)$", first)
+    if m_h:
+        body_lines = [ln for ln in lines[1:] if not _SECTION_BODY_RE.match(ln.strip())]
+        return m_h.group(1).strip(), "\n".join(body_lines).strip()
     return first, "\n".join(lines[1:]).strip()
 
 
@@ -243,6 +277,8 @@ def audit_copy(
 
     title, body = _extract_title_and_body(text)
     metrics: dict[str, Any] = {"title": title}
+    if not title.strip():
+        errors.append("missing_title: no title line extracted from copy")
 
     if platform == "rednote":
         w_len = weighted_rednote_title_len(title)

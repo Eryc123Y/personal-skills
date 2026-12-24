@@ -9,7 +9,7 @@ Operate directly on the vault's Markdown files using its existing structure, rou
 
 ## Establish the working context
 
-- Resolve the vault from the user's request or workspace (for Eric: `/Users/eric/Documents/Obsidian Vault`). Use direct filesystem access; do not assume or install an Obsidian MCP server.
+- Resolve the vault from the user's request or workspace (default `~/Documents/Obsidian Vault`). Use direct filesystem access; do not assume or install an Obsidian MCP server.
 - Read the vault's `AGENTS.md` and `00 System/obsidian-second-brain/routes.json` before editing. Follow user and host rules first, then the vault manual.
 - Never recreate retired root folders (`wiki/`, `raw/`, `Boards/`, `Templates/`, `Daily/`, `Logs/`, `Projects/`, `Ideas/`, `Dev Logs/`, `Agent Staging/`) or legacy client directories (`.codex/`, `.opencode/`, `.gemini/`, `.claude/`).
 - Append dated operation logs only to the routed log directory (`00 System/Logs/YYYY-MM-DD.md`), never to root `log.md`.

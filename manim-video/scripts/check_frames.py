@@ -124,13 +124,12 @@ def detect_freezes(video: Path, min_duration: float) -> list[dict[str, float]]:
 
 
 def measure_frame_stats(video: Path, t: float) -> dict[str, float] | None:
-    """Return luma mean, max, and std (0..255) of a downscaled grayscale frame at timestamp t."""
-    raw = subprocess.check_output(
-        [
-            "ffmpeg", "-v", "error", "-ss", f"{max(t, 0):.3f}", "-i", str(video),
-            "-frames:v", "1", "-vf", "scale=160:90", "-f", "rawvideo", "-pix_fmt", "gray", "-",
-        ]
-    )
+    """Return luma mean, max, and std (0..255) of a downscaled grayscale frame at timestamp t (or exact frame 0 if t <= 0)."""
+    cmd = ["ffmpeg", "-v", "error"]
+    if t > 0:
+        cmd += ["-ss", f"{t:.3f}"]
+    cmd += ["-i", str(video), "-frames:v", "1", "-vf", "scale=160:90", "-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    raw = subprocess.check_output(cmd)
     if not raw:
         return None
     n = len(raw)
@@ -192,6 +191,9 @@ def audit_srt(srt_path: Path, video: Path | None = None, duration: float | None 
             warnings.append(f"srt_past_video_end: cue #{idx} ends at {en:.2f}s > video {duration:.2f}s")
         cues.append({"index": idx, "start": round(st, 3), "end": round(en, 3), "cps": round(cps, 2)})
 
+    if not cues:
+        errors.append("srt_empty: no valid subtitle cues found")
+
     cc_clutter_hits: list[dict[str, float]] = []
     if video is not None and cues and cc_safe_px > 0:
         dims_s = ffprobe(video, "stream=width,height", "v:0")
@@ -201,8 +203,9 @@ def audit_srt(srt_path: Path, video: Path | None = None, duration: float | None 
             band_frac = min(0.35, max(0.08, cc_safe_px / max(1, orig_h)))
             sw, sh = 160, 90
             band_y0 = max(0, int(round(sh * (1.0 - band_frac))))
-            step = max(1, len(cues) // 6)
-            for cue in cues[::step][:6]:
+            sample_n = min(12, len(cues))
+            step = max(1, len(cues) // sample_n)
+            for cue in cues[::step][:sample_n]:
                 mid_t = 0.5 * (cue["start"] + cue["end"])
                 if duration is not None and mid_t >= duration:
                     continue
@@ -237,7 +240,13 @@ def audit_srt(srt_path: Path, video: Path | None = None, duration: float | None 
     }
 
 
-def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespace) -> dict[str, Any]:
+def run_qc(
+    video: Path,
+    duration: float,
+    has_audio: bool,
+    args: argparse.Namespace,
+    expected_duration: float | None = None,
+) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
     report: dict[str, Any] = {
@@ -246,7 +255,16 @@ def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespa
         "has_audio": has_audio,
     }
 
-    sample_t = min(0.05, max(0.0, duration / 4.0))
+    if expected_duration is not None and expected_duration > 0:
+        report["expected_duration_s"] = round(expected_duration, 3)
+        dur_tol = float(getattr(args, "duration_tol", 2.0))
+        if abs(duration - expected_duration) > dur_tol:
+            errors.append(
+                f"duration_mismatch: video {duration:.2f}s vs expected {expected_duration:.2f}s (tol +/-{dur_tol:.2f}s)"
+            )
+
+    # Decode true opening Frame 0 (t=0.0, no seek offset) so 1-frame black openings never slip past
+    sample_t = 0.0
     first_stats = measure_frame_stats(video, sample_t)
     report["first_frame"] = first_stats
     report["first_frame_luma"] = first_stats["mean"] if first_stats is not None else None
@@ -328,7 +346,8 @@ def run_qc(video: Path, duration: float, has_audio: bool, args: argparse.Namespa
 
     report["errors"] = errors
     report["warnings"] = warnings
-    report["ok"] = not errors
+    fail_on_warn = bool(getattr(args, "fail_on_warnings", False))
+    report["ok"] = (not errors) and (not fail_on_warn or not warnings)
     return report
 
 
@@ -342,6 +361,9 @@ def main() -> None:
     ap.add_argument("--offset", type=float, default=0.0, help="clip start inside the video")
     ap.add_argument("--qc", action="store_true", help="run post-render QC (loudness, true peak, black gaps, opening frame)")
     ap.add_argument("--qc-strict", action="store_true", help="exit 1 when --qc reports any errors")
+    ap.add_argument("--fail-on-warnings", action="store_true", help="delivery zero-warning mode: treat warnings (CPS, loudness drift, freezes) as fatal in --qc")
+    ap.add_argument("--expected-duration", type=float, default=None, help="expected final duration in seconds (verified within --duration-tol)")
+    ap.add_argument("--duration-tol", type=float, default=2.0, help="allowed duration drift in seconds when expected duration is known (default 2.0)")
     ap.add_argument("--allow-silent", action="store_true", help="treat missing audio track as allowed during --qc")
     ap.add_argument("--target-lufs", type=float, default=-16.0, help="target integrated loudness in LUFS (default -16.0)")
     ap.add_argument("--lufs-tol", type=float, default=2.5, help="allowed LUFS deviation before warning (default 2.5)")
@@ -431,7 +453,8 @@ def main() -> None:
               f"audio stream: {'yes' if has_audio else 'no'}")
 
     if args.qc:
-        qc_report = run_qc(args.video, duration, has_audio, args)
+        exp_dur = args.expected_duration if args.expected_duration is not None else (expected if not args.offset else None)
+        qc_report = run_qc(args.video, duration, has_audio, args, expected_duration=exp_dur)
         report_path = args.json_report or (args.out / "qc.json")
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(json.dumps(qc_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

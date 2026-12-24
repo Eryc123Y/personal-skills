@@ -128,37 +128,122 @@ def scan_long_functions(file_path: Path, touched_lines: set[int], max_lines: int
     return findings
 
 
+def _resolve_default_base(repo: Path) -> tuple[str, bool]:
+    """Resolve full PR merge-base against the repo's default branch instead of HEAD~1."""
+    for candidate in ("origin/main", "main", "origin/master", "master"):
+        proc = subprocess.run(
+            ["git", "-C", str(repo), "merge-base", "HEAD", candidate],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            sha = proc.stdout.strip()
+            head_sha = _git(repo, ["rev-parse", "HEAD"]).strip()
+            if sha != head_sha:
+                return sha, False
+    return "HEAD~1", True
+
+
+def _flag_file_risk(rel_path: str, high_risk_hits: dict[str, list[str]], tag: str = "") -> None:
+    if not rel_path:
+        return
+    if Path(rel_path).name in MANIFEST_NAMES:
+        arr = high_risk_hits.setdefault("package_or_release_manifest", [])
+        if rel_path not in arr:
+            arr.append(rel_path)
+    if rel_path.startswith((".github/workflows/", "deploy/", "infra/")):
+        arr = high_risk_hits.setdefault("deployment_or_ci", [])
+        if rel_path not in arr:
+            arr.append(rel_path)
+    if tag:
+        arr = high_risk_hits.setdefault(tag, [])
+        if rel_path not in arr:
+            arr.append(rel_path)
+
+
 def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str, Any]:
     files_by_cat: dict[str, list[str]] = {"code": [], "test": [], "doc_or_style": [], "generated_or_lock": []}
+    deleted_files: list[str] = []
+    renamed_files: list[str] = []
     handwritten_loc = 0
     high_risk_hits: dict[str, list[str]] = {}
     em_dashes: list[str] = []
     unjustified_ignores: list[str] = []
     debug_leftovers: list[str] = []
     touched_lines_by_file: dict[str, set[int]] = {}
+    parse_warnings: list[str] = []
 
+    old_file = ""
     cur_file = ""
     cur_cat = "code"
+    old_line = 0
     cur_line = 0
-    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+    is_deleted_file = False
+    hunk_re = re.compile(r"^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+    git_hdr_re = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 
     for raw in diff_text.splitlines():
-        if raw.startswith("+++ b/"):
-            cur_file = raw[6:].strip()
+        gm = git_hdr_re.match(raw)
+        if gm:
+            old_file = gm.group(1).strip()
+            cur_file = gm.group(2).strip()
+            is_deleted_file = False
+            continue
+        if raw.startswith(("old mode ", "new mode ", "deleted file mode ", "new file mode ")):
+            if raw.startswith(("old mode ", "new mode ")):
+                _flag_file_risk(cur_file or old_file, high_risk_hits, "file_mode_change")
+            continue
+        if raw.startswith("rename from "):
+            old_file = raw[12:].strip()
+            continue
+        if raw.startswith("rename to "):
+            new_rn = raw[10:].strip()
+            cur_file = new_rn
             cur_cat = classify_file(cur_file)
             if cur_file not in files_by_cat[cur_cat]:
                 files_by_cat[cur_cat].append(cur_file)
-            if Path(cur_file).name in MANIFEST_NAMES:
-                high_risk_hits.setdefault("package_or_release_manifest", []).append(cur_file)
-            if cur_file.startswith((".github/workflows/", "deploy/", "infra/")):
-                high_risk_hits.setdefault("deployment_or_ci", []).append(cur_file)
+            renamed_files.append(f"{old_file} -> {new_rn}")
+            _flag_file_risk(old_file, high_risk_hits)
+            _flag_file_risk(new_rn, high_risk_hits)
+            if cur_cat == "code":
+                _flag_file_risk(f"{old_file} -> {new_rn}", high_risk_hits, "code_file_rename")
+            continue
+        if raw.startswith("Binary files ") or raw.startswith("GIT binary patch"):
+            _flag_file_risk(cur_file or old_file or "binary", high_risk_hits, "binary_diff")
+            continue
+        if raw.startswith("--- a/"):
+            old_file = raw[6:].strip()
+            continue
+        if raw.startswith("--- /dev/null"):
+            old_file = ""
+            continue
+        if raw.startswith("+++ b/"):
+            cur_file = raw[6:].strip()
+            is_deleted_file = False
+            cur_cat = classify_file(cur_file)
+            if cur_file not in files_by_cat[cur_cat]:
+                files_by_cat[cur_cat].append(cur_file)
+            _flag_file_risk(cur_file, high_risk_hits)
             continue
         if raw.startswith("+++ /dev/null"):
-            cur_file = ""
+            cur_file = old_file
+            is_deleted_file = True
+            if cur_file:
+                cur_cat = classify_file(cur_file)
+                if cur_file not in files_by_cat[cur_cat]:
+                    files_by_cat[cur_cat].append(cur_file)
+                if cur_file not in deleted_files:
+                    deleted_files.append(cur_file)
+                _flag_file_risk(cur_file, high_risk_hits, "deleted_code_file" if cur_cat == "code" else "")
+            else:
+                parse_warnings.append("unidentified_deleted_file")
             continue
         hm = hunk_re.match(raw)
         if hm:
-            cur_line = int(hm.group(1))
+            old_line = int(hm.group(1))
+            cur_line = int(hm.group(2))
             continue
         if not cur_file:
             continue
@@ -186,12 +271,32 @@ def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str
                         if len(arr) < 5 and loc_ref not in arr:
                             arr.append(loc_ref)
             cur_line += 1
-        elif not raw.startswith("-"):
+        elif raw.startswith("-") and not raw.startswith("---"):
+            removed = raw[1:]
+            loc_ref = f"{cur_file}:-{old_line}"
+            stripped = removed.strip()
+            if cur_cat == "code" and stripped and not stripped.startswith(("#", "//", "/*", "*")):
+                handwritten_loc += 1
+            if cur_cat == "code":
+                for label, pat in HIGH_RISK_RULES:
+                    if pat.search(removed):
+                        arr = high_risk_hits.setdefault(label, [])
+                        if len(arr) < 5 and loc_ref not in arr:
+                            arr.append(loc_ref)
+            old_line += 1
+        else:
+            old_line += 1
             cur_line += 1
+
+    total_files = sum(len(v) for v in files_by_cat.values())
+    if not diff_text.strip() or total_files == 0:
+        parse_warnings.append("empty_or_unparsed_diff")
 
     long_fns: list[dict[str, Any]] = []
     if repo_root is not None:
         for rel_f in files_by_cat["code"]:
+            if rel_f in deleted_files:
+                continue
             for item in scan_long_functions(repo_root / rel_f, touched_lines_by_file.get(rel_f, set())):
                 long_fns.append({"file": rel_f, **item})
 
@@ -201,6 +306,7 @@ def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str
         and code_file_count <= 2
         and len(high_risk_hits) == 0
         and len(em_dashes) == 0
+        and len(parse_warnings) == 0
     )
     if fast_track:
         ft_reason = f"Eligible: {handwritten_loc} handwritten code LOC across {code_file_count} code file(s), 0 high-risk touches."
@@ -214,6 +320,8 @@ def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str
             reasons.append(f"high_risk_touches={list(high_risk_hits.keys())}")
         if em_dashes:
             reasons.append(f"em_dashes={len(em_dashes)}")
+        if parse_warnings:
+            reasons.append(f"parse_warnings={parse_warnings}")
         ft_reason = "Substantive review required: " + ", ".join(reasons)
 
     return {
@@ -222,7 +330,10 @@ def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str
         "recommended_round2_effort": "medium" if handwritten_loc <= 120 and not high_risk_hits else "high",
         "handwritten_code_loc": handwritten_loc,
         "files_by_category": files_by_cat,
+        "deleted_files": deleted_files,
+        "renamed_files": renamed_files,
         "high_risk_touches": high_risk_hits,
+        "parse_warnings": parse_warnings,
         "hygiene_findings": {
             "em_dashes": em_dashes[:20],
             "unjustified_ignores": unjustified_ignores[:20],
@@ -235,7 +346,7 @@ def analyze_diff_text(diff_text: str, repo_root: Path | None = None) -> dict[str
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic PR diff preflight classifier.")
     ap.add_argument("--repo", default=".", help="Git repository path")
-    ap.add_argument("--base", default="HEAD~1", help="Base git ref (e.g. origin/main)")
+    ap.add_argument("--base", default="", help="Base git ref (e.g. origin/main; auto-resolves merge-base if omitted)")
     ap.add_argument("--head", default="HEAD", help="Head git ref (default: HEAD)")
     ap.add_argument("--diff-file", help="Optional unified diff file instead of running git diff")
     ap.add_argument("--json", action="store_true", help="Output JSON")
@@ -247,8 +358,20 @@ def main() -> int:
         res = analyze_diff_text(diff_text, repo_root=repo if repo.is_dir() else None)
     else:
         head_sha = _git(repo, ["rev-parse", args.head]).strip()
-        diff_text = _git(repo, ["diff", "--unified=0", f"{args.base}...{args.head}"])
-        res = {"repo": str(repo), "base": args.base, "head": args.head, "reviewed_sha": head_sha, **analyze_diff_text(diff_text, repo_root=repo)}
+        if args.base:
+            base_ref, used_fallback = args.base, False
+        else:
+            base_ref, used_fallback = _resolve_default_base(repo)
+        diff_text = _git(repo, ["diff", "--unified=0", f"{base_ref}...{args.head}"])
+        analyzed = analyze_diff_text(diff_text, repo_root=repo)
+        if used_fallback:
+            analyzed["parse_warnings"].append("base_ref_defaulted_to_HEAD~1")
+            if analyzed["fast_track_eligible"]:
+                analyzed["fast_track_eligible"] = False
+                analyzed["fast_track_reason"] = (
+                    "Substantive review required: explicit --base <ref> needed (auto-fell back to HEAD~1)."
+                )
+        res = {"repo": str(repo), "base": base_ref, "head": args.head, "reviewed_sha": head_sha, **analyzed}
 
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
