@@ -54,8 +54,8 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 
 Codex and Antigravity research instructions describe how to choose a skill.
 Project plans and OpenResearch runs record experiment decisions and evidence.
-This repository maintains `deep-research` for multi-source investigations and
-`paper-analyzer` for reading individual papers.
+This repository maintains `paper-analyzer` for reading individual papers;
+`deep-research` is now installed directly from upstream `google-gemini/demolab`.
 
 Vercel `skills` CLI installs unmodified third-party skills directly from their upstream repositories, such as
 [Supervisor-Skills](https://github.com/HKUSTDial/Supervisor-Skills),
@@ -81,7 +81,6 @@ The name in `SKILL.md` is the user-facing invocation name.
 |---|---|---|
 | `pdf` | `pdf-operations` | Scoped PDF transformations and verification |
 | `docx` | `docx-package-repair` | DOCX package and revision inspection |
-| `deep-research` | `deep-research` | Evidence-led research with task-dependent depth and output |
 | `paper-analyzer` | `paper-analyzer` | Paper analysis scoped to the requested outcome |
 | `obsidian-second-brain` | `obsidian-second-brain` | Vault operations with explicit read/write scope |
 | `weekly-attendance-check-in` | `weekly-attendance-check-in` | Current-unit discovery and verified weekly attendance submission |

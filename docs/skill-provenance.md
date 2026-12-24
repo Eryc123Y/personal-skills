@@ -12,7 +12,6 @@ historical upstream scripts, templates, prompts, or other resources:
 
 - `pdf`, `docx`: scoped document operations. The old Anthropic bundles are
   not included. Ordinary authoring uses the current host's document skills.
-- `deep-research`: evidence-backed investigation with task-dependent scope.
 - `paper-analyzer`: paper interpretation scoped to the requested outcome.
 - `weekly-attendance-check-in`: current-semester unit discovery and verified
   attendance submission from the user's authenticated Monash course sources.
