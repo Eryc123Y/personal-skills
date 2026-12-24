@@ -28,9 +28,37 @@ Inspect the rendered high-DPI `.png` directly (and `figcheck.py` output) before 
 - Fix defects with targeted coordinate, spacing, tick, or inset edits rather than discarding a working layout.
 - Re-render, re-run `figcheck.py`, and re-inspect the updated PNG after each fix pass. Stop as soon as every checklist item passes cleanly.
 
-## 5. Optional Remote Inspiration: CNS Paper Figure Gallery API
+## 5. Optional Remote Inspiration (Zero Vendored Code)
 
-When brainstorming multi-panel visual hierarchy, panel rhythm, or publication palettes (without cloning any repository), query the live static JSON index from `daydayup-xq/cns-paper-figure-gallery` via `jina` `read_url` or `curl -sS`:
+Skip gallery lookups for routine plots or settled schematics. Use them only when designing a new paper's **Figure 1** or **Method Overview**, ideally inside `paper-illustrator` so reference image reads stay out of the main research session.
+
+### A. Top-Conf Paper Figure Gallery (CS/AI Venues: ICLR, ICML, NeurIPS, CVPR, ACL, AAAI)
+
+Query `qwdwqfwq/topconf-paper-figure-gallery` (`5,595` curated main figures, 2023-2027) via `scripts/query_topconf.py`, which caches `https://topconf-paper-figure-gallery.cn/data/figures.json` outside Git (`~/.cache/academic-figures/`):
+
+```bash
+# Metadata shortlist (no images downloaded)
+python3 -B <skill-dir>/scripts/query_topconf.py \
+  --query "depth,decoder,multi-view,routing" \
+  --venue icml,neurips,iclr,cvpr --pattern framework,architecture,pipeline \
+  --ar-min 1.6 --ar-max 2.8 --top 8
+
+# Single 2x2 contact sheet for one-shot visual inspection in paper-illustrator
+uv run --no-project --with pillow python <skill-dir>/scripts/query_topconf.py \
+  --query "depth,decoder,multi-view" \
+  --venue icml,neurips,iclr,cvpr --pattern framework,architecture \
+  --ar-min 1.6 --ar-max 2.8 --contact-sheet /path/to/refs_contact.jpg
+```
+
+**Empirical filtering rules (from controlled A/B/C/D tests):**
+- **Ignore `score_gallery`:** missing on most newer entries and biased toward ultra-wide banners (`AR > 3.4`). Filter strictly by domain keywords and `AR 1.6-2.8`.
+- **Metadata alone barely moves layout quality:** `aspect_ratio` and `pattern` help size the canvas, while visual structure requires inspecting the compact contact sheet (at most 1-2 strongly task-matched figures usually carry the signal; coarse poster-style oral/spotlight figures often act only as negative examples).
+- **Borrow skeleton only, never decor:** take parallel stream symmetry, cross-stream swap bridges, dashed module boundaries, and dual-accent restraint; explicitly reject drop shadows, clip-art icons, rotated input photos, rainbow matrices, and vertical text.
+- **High-res PNG review stays mandatory:** `figcheck.py` catches PDF font/collision issues but misses SVG z-order occlusion and raster-inset overlaps.
+
+### B. CNS Paper Figure Gallery API (Multi-Panel Nature/Science/Cell Style)
+
+When brainstorming multi-panel scientific rhythm or publication palettes, query the live static JSON index from `daydayup-xq/cns-paper-figure-gallery` via `jina` `read_url` or `curl -sS`:
 
 - Curated top-journal picks: `https://daydayup-xq.github.io/cns-paper-figure-gallery/api/v1/curated.json`
 - Full metadata index (filter by `chart_types`, `journal`, `year`, `tags`): `https://daydayup-xq.github.io/cns-paper-figure-gallery/api/v1/index.json`

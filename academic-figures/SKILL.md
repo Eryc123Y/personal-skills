@@ -43,7 +43,7 @@ Pick the primary route first and read only its matching reference file:
 | 3D scenes, camera frustums, XR/depth teasers, rich conceptual Figure 1 | **Route C: Hybrid Banana + Vector Overlay** | [references/hybrid-banana.md](references/hybrid-banana.md) | native `image-generator`, `scripts/prep_inset.py`, `typst` or `scripts/printpage.py` |
 | Results tables, ablation tables, CV qualitative comparisons & ROI error maps | **Route D: LaTeX Tables & Qualitative Grids** | [references/tables-and-grids.md](references/tables-and-grids.md) | `\tablestyle`/`\shline`, `scripts/onpage.py` |
 
-For visual review standards and optional remote layout/palette inspiration from the CNS Paper Figure Gallery API, read [references/critic-checklist.md](references/critic-checklist.md).
+For visual review standards and optional remote layout/palette inspiration (CNS Paper Figure Gallery JSON API and Top-Conf Paper Figure Gallery via `scripts/query_topconf.py`), read [references/critic-checklist.md](references/critic-checklist.md). Skip gallery lookups for routine plots or settled schematics; reserve them for designing a new Figure 1 or Method Overview inside `paper-illustrator` (pair with Route C Hybrid insets and `bestpaper-writing` takeaway-first captions when 3D geometry is involved).
 
 ## Mandatory Execution & Quality Gate Loop
 

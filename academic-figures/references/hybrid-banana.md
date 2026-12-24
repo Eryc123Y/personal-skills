@@ -9,6 +9,8 @@ Adapted from `dwzhu-pku/PaperBanana` (Apache-2.0) and Eric's `paper-diagram` wor
 
 Do NOT rely on text-to-image models to draw plain block diagrams, flowcharts, plots, or tables (use Route A or B instead).
 
+For a **new paper's Figure 1 / Method Overview**, pair this route with (1) an optional one-shot `scripts/query_topconf.py --contact-sheet` skeleton lookup (`references/critic-checklist.md` §5) to lock dual-stream topology and dashed module boundaries, and (2) `bestpaper-writing` (`references/figures.md`) for a bold takeaway-first, color-matched caption. Keep pure-vector Route A/B for fast-iterating plots and schematics because raster 3D insets require regeneration if camera poses or geometry change. Always run high-res PNG review after `figcheck.py` because PDF text/stroke heuristics do not catch SVG paint-order occlusion or raster-inset overlaps.
+
 ## 2. Soft-Tech Palette & Semantic Encoding (NeurIPS / CVPR Style)
 
 Assign color strictly by semantic role and keep it invariant across panels:

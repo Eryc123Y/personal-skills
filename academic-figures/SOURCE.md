@@ -12,8 +12,9 @@
 | [dwzhu-pku/PaperBanana](https://github.com/dwzhu-pku/PaperBanana) | `b6291c999bd2` (2026-12-10) | Apache-2.0 (`LICENSE-Apache-2.0`) | Hybrid AI-inset + vector overlay workflow (`references/hybrid-banana.md`), NeurIPS soft-pastel semantic color guidance, and visual critic rubric (`references/critic-checklist.md`). |
 | [ChenLiu-1996/figures4papers](https://github.com/ChenLiu-1996/figures4papers) | `b709de1` (2026-10-19) | CC BY-NC 4.0 (`LICENSE-figures4papers`) | Base Matplotlib house style notes and `PALETTE` values in `scripts/paperfig.py` and `references/matplotlib-plots.md`. Do not redistribute the `figures4papers`-derived portions in commercial products. |
 
-## Optional Remote Reference (Zero Vendored Code)
+## Optional Remote References (Zero Vendored Code)
 
+- [qwdwqfwq/topconf-paper-figure-gallery](https://github.com/qwdwqfwq/topconf-paper-figure-gallery) (`MIT` code; paper images retain original author/publisher copyright, mostly CC BY 4.0 with AAAI fair-use reference): queried on demand via `scripts/query_topconf.py` against `https://topconf-paper-figure-gallery.cn/data/figures.json` (`~/.cache/academic-figures/` local cache outside Git) for CS/AI venue Figure 1 and Method Overview skeleton inspiration. No gallery images or repo files are vendored here.
 - [daydayup-xq/cns-paper-figure-gallery](https://github.com/daydayup-xq/cns-paper-figure-gallery) (`MIT` code; curated top-journal visual examples): referenced only via its public static JSON API (`https://daydayup-xq.github.io/cns-paper-figure-gallery/api/v1/`) for optional multi-panel layout and palette inspiration. No gallery images or repo files are vendored here.
 
 ## Local Engineering Adaptations (2026-12-22)
