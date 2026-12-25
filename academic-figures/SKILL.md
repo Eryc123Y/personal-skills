@@ -1,86 +1,63 @@
 ---
 name: academic-figures
 description: >-
-  Unified publication-quality academic figure, diagram, and table system for ML,
-  CV, and 3D research papers. Covers four vetted routes: (1) Matplotlib data
-  plots at true column width, (2) HTML/CSS + Inline SVG or Typst/CeTZ/TikZ
-  vector diagrams compiled to exact-pt PDF, (3) Hybrid Banana 3D/conceptual
-  insets via native image-generator with vector typography overlay, and (4)
-  three-rule LaTeX tables and CV qualitative comparison grids. Enforces
-  Arial/Helvetica default typography, color-blind-safe palettes, deterministic
-  PDF print auditing (figcheck.py, typst_preflight.py, palette_audit.py), and
-  visual PNG critic loops. Not for software/UML/infrastructure diagrams
-  (d2-diagram), interactive web UI widgets (generative_ui), or slide decks
-  (unofficial-monash-touying).
+  Publication-grade vector figures, schematics, qualitative grids, and LaTeX
+  tables for ML/CV/3D papers (exact-pt PDF + figcheck audit). Use for formal
+  manuscripts; use research-visuals for report PNGs, d2-diagram for software
+  architecture, and generative_ui for interactive widgets.
 ---
 
 # Academic Figures
 
 Produce camera-ready figures, diagrams, qualitative grids, and tables for top ML/CV venues (ICML, NeurIPS, ICLR, CVPR, ICCV, ECCV, SIGGRAPH). A reader scanning only the figures, tables, and captions should grasp every core claim without reading the body text.
 
-## Core Print Invariants (Apply to Every Route)
+## Step 0: Pre-Draw Spec & Capacity Gate (Mandatory)
 
-1. **Typography (Arial / Helvetica default):** Use **Arial** (fallback **Helvetica**, then **DejaVu Sans**) across all plots and diagrams so figures match what CV/ML reviewers expect. Use `Lexend` or `Roboto Serif` only when explicitly requested as an editorial override. Enforce **one single typeface** across all figures in a paper.
-2. **True column width and legible print size:** Size every figure directly to the venue slot (never draw a giant canvas and shrink it in LaTeX):
-   - `icml`: single `3.25 in` (`234 pt`), double `6.75 in` (`486 pt`)
-   - `cvpr` / `iccv`: single `3.25 in` (`234 pt`), double `6.875 in` (`495 pt`)
-   - `neurips` / `iclr`: full `5.50 in` (`396 pt`)
-   - `ieee`: single `3.50 in` (`252 pt`), double `7.16 in` (`515.5 pt`)
-   - Keep tick, legend, and annotation sizes close to caption size (`6.5` to `8.5 pt` at print size; never below `6.5 pt`).
-3. **Vector PDF export with embedded TrueType fonts:** Export all plots and diagrams as cropped vector `.pdf` (never raster `.png`/`.jpg` for plots or diagrams). Keep `pdf.fonttype = 42` in Matplotlib and print HTML/SVG via headless Chrome (`scripts/printpage.py`) so text stays selectable and zero Type 3 fonts appear.
-4. **Scientific honesty:** Never invent, smooth, or hand-transcribe numbers. Load quantitative plots and tables directly from experiment result files (`JSON`/`CSV`). When drafting a layout before results exist, render explicit neutral placeholders and label them as drafts.
-5. **Anti-AI-slop restraint:** Use pure black (`#000000` or deep ink `#132737`) for primary text, thin borders, and sharp arrows (never gray-on-gray webpage styling). Avoid ALL-CAPS box titles, bolding whole categories of diagram text, drop shadows, glossy 3D pills, cartoon icons, middle-dot separators, and baked-in `Figure 1:` captions inside artwork. Keep palette discipline to 2 to 3 semantic accents plus neutral gray.
-6. **Whole-paper display planning:** Plan the full set of figures and tables together so chart types vary naturally (avoid repeating the same chart back-to-back), figures and tables interleave smoothly, and semantic colors for `Ours` vs baselines stay invariant across the entire paper. For Figure 1 or major method overviews, offer 2 to 3 visibly distinct composition options before polishing one to camera-ready.
+Before writing plotting or diagram code, lock these four items:
 
-## Route Selection
+1. **Match diagram topology to paper/claim role** (never default to a generic "left-input -> center-model -> right-output" three-box pipeline unless dataflow is the actual contribution):
+   - *Method / Architecture*: pipeline highlighting **only the delta** in accent color; keep frozen/reused stages muted gray.
+   - *Mechanism / Probing*: **side-by-side intervention contrast** or **macro-to-micro zoom-in** on the routed circuit.
+   - *Benchmark / Evaluation*: **controlled evaluation protocol**, **counterfactual contrast**, or **task/failure matrix**.
+   - *Scaling / Empirical Law*: **annotated trend/regime panel** with direct curve labels and operating-zone shading.
+   - *Embodied / RL / Iterative*: **explicit closed-loop cycle** where the feedback arrow visually closes back to sensing/state.
+2. **Enforce hard capacity budgets (anti-clutter):**
+   - Single-column (`234-252 pt`): `<= 5-7` primary blocks, `<= 6-10` arrows, `<= 85` words.
+   - Double-column (`396-515 pt`): `<= 8-12` primary blocks, `<= 12-18` arrows, `<= 145` words.
+   - Demote secondary stages into faint background zones or move exhaustive sub-pipelines to the Appendix.
+3. **Translate internal identifiers into reader language:** Map every code/JSON slug (`tap_2`, `rn3_out`, `no_swap`, `exp5_v2`) to manuscript-matching academic terms and math symbols (`$F_3$`, `RefineNet-3`, `No-swap`). Never print `snake_case` slugs or `.json`/`.pt` filenames on axes or boxes.
+4. **Require concrete mechanism details:** If given only an abstract for a method/mechanism diagram, inspect the method section/code or ask for module connections instead of inventing placeholder boxes.
 
-Pick the primary route first and read only its matching reference file:
+## Core Print Invariants
 
-| Figure Type | Primary Route | Reference to Read | Core Tools |
+1. **Typography (Arial / Helvetica default):** Use **Arial** (fallback **Helvetica**, then **DejaVu Sans**) across all plots and diagrams (`Lexend` or `Roboto Serif` only on explicit paper-wide override). Enforce **one typeface** across all figures; pair Arial with sans-serif math fallback (`stixsans`) and never alter Matplotlib's natural `SHRINK_FACTOR` (`0.70`).
+2. **True column width (`1.0x` print scale):** Size canvases directly to the venue slot (`icml`: `234 / 486 pt`; `cvpr`/`iccv`: `234 / 495 pt`; `neurips`/`iclr`: `396 pt`; `ieee`: `252 / 515.5 pt`). Keep primary labels/ticks at `6.5-8.5 pt` (short optical sub/superscripts `>= 4.5 pt` adjacent to `>= 6.5 pt` base glyphs).
+3. **Vector PDF + embedded TrueType:** Export cropped `.pdf` (`pdf.fonttype = 42` in Matplotlib; headless Chrome via `scripts/printpage.py` for HTML/SVG; `typst compile` via `scripts/typst_preflight.py`) with zero Type 3 fonts.
+4. **Scientific honesty:** Load quantitative plots and tables directly from verified result files (`JSON`/`CSV`). Render explicit `DRAFT` placeholders when results do not exist yet.
+5. **Visual restraint:** Pure black (`#000000` or `#132737`) primary text, thin borders (`0.75-1.0 pt`), sharp arrows, 2-3 color-blind-safe semantic accents invariant across the paper, and zero webpage/AI-slop chrome (no ALL-CAPS gray kickers, drop shadows, glossy pills, cartoon icons, or baked-in `Figure 1:` captions).
+
+## Route Selection (Progressive Disclosure)
+
+Read **only** the reference matching your figure type:
+
+| Figure Type | Primary Route | Reference | Core Helpers |
 | :--- | :--- | :--- | :--- |
-| Experimental data plots (lines, bars, ablations, heatmaps, scatter, multi-panel) | **Route A: Matplotlib** | [references/matplotlib-plots.md](references/matplotlib-plots.md) | `scripts/paperfig.py`, `scripts/figcheck.py`, `scripts/palette_audit.py` |
-| Architecture pipelines, conceptual flowcharts, exact-pt vector schematics | **Route B: HTML/SVG or Typst/CeTZ** | [references/vector-diagrams.md](references/vector-diagrams.md) | `scripts/printpage.py`, `scripts/typst_preflight.py`, `scripts/figcheck.py` |
-| 3D scenes, camera frustums, XR/depth teasers, rich conceptual Figure 1 | **Route C: Hybrid Banana + Vector Overlay** | [references/hybrid-banana.md](references/hybrid-banana.md) | native `image-generator`, `scripts/prep_inset.py`, `typst` or `scripts/printpage.py` |
-| Results tables, ablation tables, CV qualitative comparisons & ROI error maps | **Route D: LaTeX Tables & Qualitative Grids** | [references/tables-and-grids.md](references/tables-and-grids.md) | `\tablestyle`/`\shline`, `scripts/onpage.py` |
+| Data plots (lines, bars, ablations, forest CIs, heatmaps, scatter) | **Route A: Matplotlib** | [references/matplotlib-plots.md](references/matplotlib-plots.md) | `scripts/paperfig.py`, `scripts/figcheck.py`, `scripts/palette_audit.py` |
+| Architecture pipelines, causal/routing graphs, exact-pt schematics | **Route B: HTML/SVG or Typst/CeTZ** | [references/vector-diagrams.md](references/vector-diagrams.md) | `scripts/printpage.py`, `scripts/typst_preflight.py`, `scripts/figcheck.py` |
+| 3D scenes, camera frustums, XR/depth teasers, conceptual Figure 1 | **Route C: Hybrid Banana + Vector** | [references/hybrid-banana.md](references/hybrid-banana.md) | `image-generator`, `scripts/prep_inset.py`, `typst` or `scripts/printpage.py` |
+| Results tables, ablation tables, CV qualitative & ROI error grids | **Route D: Tables & Grids** | [references/tables-and-grids.md](references/tables-and-grids.md) | `\tablestyle`/`\shline`, `scripts/onpage.py` |
 
-For visual review standards and optional remote layout/palette inspiration (CNS Paper Figure Gallery JSON API and Top-Conf Paper Figure Gallery via `scripts/query_topconf.py`), read [references/critic-checklist.md](references/critic-checklist.md). Skip gallery lookups for routine plots or settled schematics; reserve them for designing a new Figure 1 or Method Overview inside `paper-illustrator` (pair with Route C Hybrid insets and `bestpaper-writing` takeaway-first captions when 3D geometry is involved).
+## Mandatory Quality Gate Loop
 
-## Mandatory Execution & Quality Gate Loop
-
-Every figure must pass this deterministic + visual loop before handoff:
-
-1. **Plan & Palette Audit:** Lock the single takeaway claim, target width (`pt` / `in`), and semantic palette. Audit any custom hex palette with zero-dependency stdlib Python:
+1. **Palette Audit:** `python3 -B <skill-dir>/scripts/palette_audit.py --color "#1B76D2" --color "#DC8969"` (or `--palette zlab`).
+2. **Render Vector PDF + High-DPI PNG** using the chosen route's helper (`paperfig.py`, `printpage.py`, or `typst_preflight.py`).
+3. **Deterministic Print Audit (`figcheck.py`):**
    ```bash
-   python3 -B <skill-dir>/scripts/palette_audit.py --palette zlab
-   python3 -B <skill-dir>/scripts/palette_audit.py --color "#1B76D2" --color "#DC8969" --color "#483E8C"
+   uv run --no-project --with pymupdf python <skill-dir>/scripts/figcheck.py fig.pdf --venue icml-double --floor 6.5
    ```
-2. **Author & Render Vector PDF + Preview PNG:**
-   - **Route A (Matplotlib):** Copy or import `scripts/paperfig.py` and run via `uv run --no-project --with matplotlib --with numpy python plot.py`.
-   - **Route B (HTML/CSS + Inline SVG):** Author a self-contained `.html` with `@page { size: Wpt Hpt; margin: 0; }` and render via:
-     ```bash
-     uv run --no-project --with pymupdf python <skill-dir>/scripts/printpage.py fig.html fig.pdf
-     ```
-     (Pass `--with fonttools` as well if supplying custom `.ttf`/`.otf` files via `--fonts DIR`.)
-   - **Route B (Typst/CeTZ):** Run the single-command deterministic pre-flight (`typst compile` + PyMuPDF 240-DPI PNG preview without multi-page `{p}` crashes + in-process `figcheck.py` audit):
-     ```bash
-     uv run --no-project --with pymupdf python <skill-dir>/scripts/typst_preflight.py fig.typ --venue icml-double
-     ```
-   - **Route C (Hybrid Banana):** Generate zero-text pure-white insets with `image-generator`, purify/trim/measure anchors via `uv run --no-project --with pillow --with numpy python <skill-dir>/scripts/prep_inset.py raw.jpg inset.png --json`, then overlay vector text/math/arrows in Typst or HTML/SVG.
-3. **Deterministic Print Audit (`figcheck.py`):** Run on every generated PDF to verify exact slot width, single page, embedded fonts, zero Type 3 glyphs, minimum font size (`>= 6.5 pt`), zero text-on-text collisions, zero page-edge clipping, and stroke widths `>= 0.4 pt`:
-   ```bash
-   uv run --no-project --with pymupdf python <skill-dir>/scripts/figcheck.py fig.pdf --width 234 --floor 6.5
-   ```
-4. **Visual Critic Inspection (Isolated Context Preferred):** Inspect the rendered 3x `.png` directly against [references/critic-checklist.md](references/critic-checklist.md). For multi-round visual polish inside long main research sessions, delegate execution to the `paper-illustrator` subagent (`Gemini Neon (XHigh)`) so PNG reads never bloat main-session prompt cache.
-5. **Optional In-Page Preview (`onpage.py`):** When checking scale and balance inside a real LaTeX paper without editing the manuscript, render the full compiled page:
-   ```bash
-   uv run --no-project --with pymupdf python <skill-dir>/scripts/onpage.py \
-     --manuscript /path/to/paper --main main.tex --label fig:overview \
-     --picture fig.pdf --width 486 --out page_preview.png
-   ```
+   Fix every `ERROR` (slot width, multi-page overflow, unembedded/Type 3 fonts, `< 6.5 pt` labels, collisions, clipping) and resolve `WARN` items (mixed font families, `snake_case` code jargon, word-count overload, thin strokes, line-through-text).
+4. **Visual Critic Loop:** Inspect the rendered `.png` against [references/critic-checklist.md](references/critic-checklist.md) (in `paper-illustrator` when main session exceeds `150k` tokens). Optionally preview inside the compiled manuscript via `scripts/onpage.py`.
 
 ## Deliverables Contract
 
-Always keep the editable source right beside the rendered output and deliver:
-1. Vector `.pdf` (camera-ready) and high-DPI preview `.png`.
-2. Editable source (`.py`, `.html`, `.typ`, or `.tex`) plus cleaned insets if Hybrid.
-3. Compact QC summary (`width x height pt`, embedded fonts, `figcheck.py` error/warning counts, palette audit status, and visual checks passed).
+Keep editable source beside rendered outputs and report: (1) `.pdf` + `.png`, (2) source (`.py`/`.html`/`.typ`/`.tex`), and (3) compact QC metrics (`width x height pt`, word count, embedded fonts, `figcheck.py` errors/warnings, palette check).

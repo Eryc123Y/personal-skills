@@ -9,11 +9,12 @@ Inspect the rendered high-DPI `.png` directly (and `figcheck.py` output) before 
 - [ ] Axis scales, baselines (bars from zero unless explicitly justified), error-bar definitions, and sample counts `n` are honest and stated in the caption.
 - [ ] Arrow directions, solid vs dashed semantics, and math notation match the manuscript verbatim.
 
-## 2. Deterministic Print & Typography Gate (`figcheck.py`)
+## 2. Deterministic Print, Typography & Density Gate (`figcheck.py`)
 
 - [ ] Exact slot width (`abs(W - target) <= 0.75 pt`), single page, zero clipping at page edges.
-- [ ] All fonts embedded, **zero Type 3 fonts**, consistent **Arial / Helvetica** (or explicit paper-wide editorial override) across all labels.
-- [ ] Minimum font size `>= 6.5 pt` at true print width; ticks and legends look close to caption size at 100% PDF zoom.
+- [ ] All fonts embedded, **zero Type 3 fonts**, **zero unintended mixed font families**, consistent **Arial / Helvetica** + `stixsans` math fallback, and natural `0.70` subscript proportions (no `SHRINK_FACTOR` hacks).
+- [ ] Base labels/ticks `>= 6.5 pt` at true print width (short adjacent optical sub/superscripts `>= 4.5 pt`).
+- [ ] Zero `snake_case` code slugs or `.json`/`.pt` filenames in visible labels (`WARN jargon` = 0), and total words within slot budget (`<= 85` single-col / `<= 145` double-col; primary blocks `<= 5-7` single / `<= 8-12` double).
 - [ ] Zero text-on-text collisions, zero accidental lines slicing through text, and minimum stroke width `>= 0.4 pt`.
 
 ## 3. Visual Restraint & Composition

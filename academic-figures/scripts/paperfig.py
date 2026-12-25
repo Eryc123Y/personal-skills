@@ -135,6 +135,7 @@ def apply_publication_style(style: FigureStyle | None = None) -> FigureStyle:
             "mathtext.rm": style.font_family[0],
             "mathtext.it": f"{style.font_family[0]}:italic",
             "mathtext.bf": f"{style.font_family[0]}:bold",
+            "mathtext.fallback": "stixsans",
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "svg.fonttype": "none",

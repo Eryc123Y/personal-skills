@@ -671,6 +671,62 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             self.assertGreaterEqual(len(rep_bad["zoom_pngs"]), 1)
             self.assertEqual(sorted(p.name for p in bad_dir.iterdir()), ["main.tex"])
 
+    @unittest.skipUnless(
+        shutil.which("typst") and shutil.which("uv"),
+        "Requires typst and uv for figcheck optical-script, jargon, and density verification",
+    )
+    def test_figcheck_optical_script_jargon_and_density_gates(self) -> None:
+        figcheck_script = REPO_ROOT / "academic-figures" / "scripts" / "figcheck.py"
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            # 1. Clean 8.0pt label with natural 5.6pt subscript ($F_3$) -> 0 errors, optical_script_count >= 1
+            sub_typ = tdir / "optical_sub.typ"
+            sub_typ.write_text(
+                '#set page(width: 234pt, height: 70pt, margin: 8pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 8pt)\n'
+                'Decoder feature #box[#text(size: 8pt)[F]#sub(size: 5.6pt)[3]] routing delta\n',
+                encoding="utf-8",
+            )
+            p_sub = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf",
+                    "python", "-B", str(PREFLIGHT_SCRIPT), str(sub_typ),
+                    "--venue", "icml-single", "--json",
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_sub.returncode, 0, p_sub.stderr or p_sub.stdout)
+            meta_sub = json.loads(p_sub.stdout)
+            self.assertEqual(meta_sub["errors"], 0, meta_sub["findings"])
+            self.assertGreaterEqual(meta_sub["optical_script_count"], 1)
+
+            # 2. Jargon + word-overload + standalone tiny 5.5pt tick -> ERROR type + WARN jargon + WARN density
+            jargon_typ = tdir / "jargon_dense.typ"
+            filler = " ".join(f"Token{i}" for i in range(95))
+            jargon_typ.write_text(
+                '#set page(width: 234pt, height: 260pt, margin: 8pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 8pt)\n'
+                f'Raw axis tap_2 from metrics_v2.json {filler}\n\n'
+                '#text(size: 5.5pt)[0.5]\n',
+                encoding="utf-8",
+            )
+            p_jarg = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf",
+                    "python", "-B", str(PREFLIGHT_SCRIPT), str(jargon_typ),
+                    "--venue", "icml-single", "--json",
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_jarg.returncode, 1, p_jarg.stderr or p_jarg.stdout)
+            meta_jarg = json.loads(p_jarg.stdout)
+            groups = {(f["level"], f["group"]) for f in meta_jarg["findings"]}
+            self.assertIn(("ERROR", "type"), groups)
+            self.assertIn(("WARN", "jargon"), groups)
+            self.assertIn(("WARN", "density"), groups)
+            self.assertIn("tap_2", meta_jarg["jargon_hits"])
+            self.assertTrue((figcheck_script).is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

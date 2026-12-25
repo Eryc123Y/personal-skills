@@ -7,8 +7,11 @@ and LaTeX/TikZ outputs identically.
 
 Checks:
   page        matches target slot width (--width or --venue), single page only
-  fonts       every face embedded; flags Type 3 glyph programs
-  type        reports size distribution; flags text under --floor (default 6.5 pt)
+  fonts       every face embedded; flags Type 3 glyph programs and serif/sans clashes
+  type        enforces --floor (default 6.5 pt) on labels while allowing short
+              adjacent optical sub/superscripts down to --script-floor (4.5 pt)
+  jargon      warns on snake_case code identifiers or raw data/checkpoint filenames
+  density     warns when total word count exceeds slot budget (85 single / 145 double)
   collisions  text on text, text clipped by page edge; warns on text over mark
               or line segment slicing through text (Liang-Barsky)
   strokes     flags vector strokes thinner than 0.4 pt (fade in print)
@@ -24,12 +27,18 @@ import argparse
 import collections
 import json
 import pathlib
+import re
 import sys
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 import pymupdf
 
 DEFAULT_FLOOR = 6.5
+DEFAULT_SCRIPT_FLOOR = 4.5
+SINGLE_COL_MAX_WORDS = 85
+DOUBLE_COL_MAX_WORDS = 145
 
 VENUE_WIDTHS_PT: dict[str, float] = {
     "icml-single": 234.0,
@@ -45,6 +54,66 @@ VENUE_WIDTHS_PT: dict[str, float] = {
     "acm-single": 239.76,
     "acm-double": 504.0,
 }
+
+SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
+STYLE_SUFFIX_RE = re.compile(
+    r"(?:[-,](?:BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Roman|Medium|Light|Semibold))?(?:PS)?(?:MT)?$",
+    re.IGNORECASE,
+)
+SNAKE_JARGON_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")
+FILE_JARGON_RE = re.compile(
+    r"\b[\w.-]+\.(?:json|jsonl|csv|tsv|pt|pth|ckpt|safetensors|npy|npz|pkl|py|sh|yaml|yml)\b",
+    re.IGNORECASE,
+)
+SERIF_FAMILIES = frozenset({"ComputerModern", "TimesNewRoman", "Times", "LibertinusSerif", "NewCM10", "DejaVuSerif", "NotoSerif"})
+SANS_FAMILIES = frozenset({"Arial/Helvetica", "DejaVuSans", "NotoSans", "Lexend", "Inter", "Roboto"})
+
+
+def _classify_font_family(base_name: str) -> str:
+    """Normalize PDF font base name into a canonical family or '<math-companion>'."""
+    clean = SUBSET_PREFIX_RE.sub("", base_name or "").strip()
+    if not clean:
+        return "Unknown"
+    low = clean.lower()
+    if low.startswith(("stix", "newcmmath", "cambriamath", "latinmodernmath")):
+        return "<math-companion>"
+    if re.match(r"^cm(?:r|mi|sy|ex|bx|ti)\d*$", low):
+        return "ComputerModern"
+    fam = STYLE_SUFFIX_RE.sub("", clean).replace("-", "").replace(" ", "")
+    if fam.lower() in ("arial", "helvetica", "helveticaneue", "liberationsans"):
+        return "Arial/Helvetica"
+    return fam
+
+
+def _is_optical_script(
+    sp: dict[str, Any],
+    all_spans: list[dict[str, Any]],
+    floor: float,
+    script_floor: float,
+) -> bool:
+    """Return True if sp is a short sub/superscript sitting immediately beside a >=floor base glyph."""
+    sz = float(sp["size"])
+    if sz < script_floor - 0.05 or sz >= floor - 0.05:
+        return False
+    txt = sp["text"].strip()
+    if not (1 <= len(txt) <= 4) or any(ch.isspace() for ch in txt):
+        return False
+    sx0, sy0, sx1, sy1 = sp["bbox"]
+    sy_mid = 0.5 * (sy0 + sy1)
+    for parent in all_spans:
+        if parent is sp:
+            continue
+        psz = float(parent["size"])
+        if psz < floor - 0.05 or psz < sz * 1.15:
+            continue
+        px0, py0, px1, py1 = parent["bbox"]
+        ph = max(4.0, py1 - py0)
+        horiz_right = -2.0 <= (sx0 - px1) <= 4.5
+        horiz_left = -2.0 <= (px0 - sx1) <= 3.0
+        vert_near = (py0 - 0.45 * ph) <= sy_mid <= (py1 + 0.45 * ph)
+        if (horiz_right or horiz_left) and vert_near:
+            return True
+    return False
 
 
 def ink_box(span: dict[str, Any]) -> pymupdf.Rect:
@@ -78,6 +147,8 @@ def check(
     width: float | None = None,
     floor: float = DEFAULT_FLOOR,
     width_tol: float = 0.75,
+    script_floor: float = DEFAULT_SCRIPT_FLOOR,
+    max_words: int | None = None,
 ) -> tuple[dict[str, Any], list[str], list[tuple[str, str, str]]]:
     """Audit a PDF figure and return structured metadata, fact lines, and findings."""
     with pymupdf.open(pdf) as doc:
@@ -93,18 +164,38 @@ def check(
             found.add(("ERROR", "page", f"content overflows onto {page_count} pages"))
 
         fonts_info: list[dict[str, Any]] = []
+        seen_fonts: set[tuple[str, str, bool, str]] = set()
+        text_families: set[str] = set()
         type3 = 0
         for _, ext, kind, base, *_ in page.get_fonts(full=True):
             if kind == "Type3":
                 type3 += 1
                 continue
             embedded = ext != "n/a"
-            fonts_info.append({"name": base, "kind": kind, "embedded": embedded, "ext": ext})
+            fkey = (base, kind, embedded, ext)
+            if fkey in seen_fonts:
+                continue
+            seen_fonts.add(fkey)
+            fam = _classify_font_family(base)
+            if fam != "<math-companion>":
+                text_families.add(fam)
+            fonts_info.append({"name": base, "family": fam, "kind": kind, "embedded": embedded, "ext": ext})
             facts.append(f"font       {base}  {kind}  {'embedded ' + ext if embedded else 'NOT EMBEDDED'}")
             if not embedded:
                 found.add(("ERROR", "fonts", f"{base} is not embedded"))
         if type3:
             found.add(("ERROR", "fonts", f"{type3} Type 3 glyph program(s) detected"))
+        has_serif = bool(text_families & SERIF_FAMILIES)
+        has_sans = bool(text_families & SANS_FAMILIES)
+        if "ComputerModern" in text_families and has_sans:
+            found.add((
+                "WARN",
+                "fonts",
+                "serif ComputerModern math mixed with sans-serif text (set mathtext.fallback='stixsans')",
+            ))
+        elif (has_serif and has_sans) or len(text_families) >= 3:
+            fam_list = ", ".join(sorted(text_families))
+            found.add(("WARN", "fonts", f"mixed font families ({fam_list}); enforce one typeface"))
 
         spans = [
             dict(sp, dir=line.get("dir", (1.0, 0.0)), line=(block["number"], i))
@@ -115,15 +206,48 @@ def check(
         ]
         sizes = collections.Counter(round(sp["size"] * 2) / 2 for sp in spans)
         word_count = sum(len(sp["text"].split()) for sp in spans)
+        optical_scripts = 0
+        for sp in spans:
+            if sp["size"] < floor - 0.05:
+                if _is_optical_script(sp, spans, floor=floor, script_floor=script_floor):
+                    optical_scripts += 1
+                    continue
+                found.add(("ERROR", "type", f"{sp['size']:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
+
         if sizes:
             size_str = ", ".join(f"{s:g} pt x{n}" for s, n in sorted(sizes.items()))
         else:
             size_str = "(no vector text spans)"
-        facts.append(f"type       {size_str}  ({word_count} words)")
+        script_note = f", {optical_scripts} optical script(s)" if optical_scripts else ""
+        facts.append(f"type       {size_str}  ({word_count} words{script_note})")
 
-        for sp in spans:
-            if sp["size"] < floor - 0.05:
-                found.add(("ERROR", "type", f"{sp['size']:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
+        # Code-jargon & raw filename scan across line texts
+        line_texts = [
+            "".join(sp["text"] for sp in line["spans"])
+            for block in page.get_text("dict")["blocks"]
+            for line in block.get("lines", [])
+        ]
+        full_text = "\n".join(line_texts)
+        jargon_hits = sorted(set(SNAKE_JARGON_RE.findall(full_text)) | set(FILE_JARGON_RE.findall(full_text)))
+        if jargon_hits:
+            preview = ", ".join(jargon_hits[:5])
+            found.add((
+                "WARN",
+                "jargon",
+                f"internal code/file identifier(s) in figure labels: {preview} (translate to reader terms)",
+            ))
+
+        eff_max_words = (
+            (SINGLE_COL_MAX_WORDS if W <= 270.0 else DOUBLE_COL_MAX_WORDS)
+            if max_words is None
+            else max_words
+        )
+        if eff_max_words > 0 and word_count > eff_max_words:
+            found.add((
+                "WARN",
+                "density",
+                f"{word_count} words exceeds {eff_max_words}-word budget for {W:.0f} pt width; prune clutter",
+            ))
 
         boxes = [(ink_box(sp), sp) for sp in spans]
         for i, (a, sa) in enumerate(boxes):
@@ -174,9 +298,12 @@ def check(
         "height_pt": round(H, 2),
         "pages": page_count,
         "fonts": fonts_info,
+        "text_families": sorted(text_families),
         "type3_count": type3,
         "font_sizes_pt": {str(k): v for k, v in sorted(sizes.items())},
+        "optical_script_count": optical_scripts,
         "word_count": word_count,
+        "jargon_hits": jargon_hits,
         "errors": errors,
         "warnings": warnings,
         "findings": [
@@ -202,6 +329,18 @@ def main() -> int:
     )
     ap.add_argument("--width-tol", type=float, default=0.75, help="Allowed width tolerance in pt (default 0.75)")
     ap.add_argument("--floor", type=float, default=DEFAULT_FLOOR, help=f"Minimum font size in pt (default {DEFAULT_FLOOR})")
+    ap.add_argument(
+        "--script-floor",
+        type=float,
+        default=DEFAULT_SCRIPT_FLOOR,
+        help=f"Minimum size in pt for short adjacent optical sub/superscripts (default {DEFAULT_SCRIPT_FLOOR})",
+    )
+    ap.add_argument(
+        "--max-words",
+        type=int,
+        default=None,
+        help=f"Word budget warning threshold (default {SINGLE_COL_MAX_WORDS} single-col / {DOUBLE_COL_MAX_WORDS} double-col; 0 disables)",
+    )
     ap.add_argument("--json", action="store_true", help="Output structured JSON report")
     args = ap.parse_args()
 
@@ -209,7 +348,14 @@ def main() -> int:
     if args.venue:
         target_width = VENUE_WIDTHS_PT[args.venue]
 
-    meta, facts, found = check(args.pdf, width=target_width, floor=args.floor, width_tol=args.width_tol)
+    meta, facts, found = check(
+        args.pdf,
+        width=target_width,
+        floor=args.floor,
+        width_tol=args.width_tol,
+        script_floor=args.script_floor,
+        max_words=args.max_words,
+    )
     if args.json:
         print(json.dumps(meta, indent=2, ensure_ascii=False))
     else:

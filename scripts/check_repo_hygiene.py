@@ -21,6 +21,7 @@ EM_DASH = "\u2014"
 FORBIDDEN_HOME = "/Users/" + "eric"
 FORBIDDEN_RUNTIME_RE = re.compile(r"(?i)\b" + ("or" + "ca") + r"\b")
 TEXT_SUFFIXES = frozenset({".md", ".py", ".sh", ".json"})
+MAX_DESC_CHARS = 650
 
 
 def _parse_frontmatter(text: str) -> dict[str, str]:
@@ -67,6 +68,12 @@ def validate_repo(repo_root: pathlib.Path) -> list[str]:
             for req in ("name", "description"):
                 if not fm.get(req):
                     errors.append(f"{sdir.name}/SKILL.md: frontmatter missing `{req}`")
+            desc_len = len(fm.get("description", ""))
+            if desc_len > MAX_DESC_CHARS:
+                errors.append(
+                    f"{sdir.name}/SKILL.md: frontmatter `description` is {desc_len} chars "
+                    f"(exceeds {MAX_DESC_CHARS}-char progressive-disclosure cap)"
+                )
         if readme_text and f"`{sdir.name}`" not in readme_text:
             errors.append(f"README.md: skill folder `{sdir.name}` is not listed")
 
