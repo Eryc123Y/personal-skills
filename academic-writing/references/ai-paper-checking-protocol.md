@@ -60,13 +60,15 @@ Review each section independently from the lens of an ICML/NeurIPS/CVPR area cha
 1. **Weaknesses (ranked by severity, critical first):** logical gaps, unaddressed confounders, missing ablations/baselines, unclear notation, unsupported leaps, each anchored with a verbatim `Search: "..."` quote.
 2. **Strengths (ranked):** what already works well and should NOT be accidentally broken during editing.
 
-### Phase 5: Live Reference Verification (`lit-researcher` / `paper-search` MCP)
-Never trust LLM memory for citation existence or venue status:
-1. Dispatch `lit-researcher` (in parallel batches of `.bib` entries) using `paper-search` MCP (`sources="openalex,semantic,crossref,openreview"`) and `litscout` MCP.
-2. For each `.bib` entry verify:
+### Phase 5: Live Reference & Claim-Entailment Verification (`lit-researcher` + `citation-checker`)
+Never trust LLM memory for citation existence, venue status, or whether a cited paper actually supports an in-text claim:
+1. **Metadata & Venue-Upgrade Audit (`lit-researcher` / `paper-search` MCP):** Dispatch `lit-researcher` (in parallel batches of `.bib` entries) using `paper-search` MCP (`sources="openalex,semantic,crossref,openreview"`) and `litscout` MCP. For each `.bib` entry verify:
    - Paper exists with exact title, authors, and year.
    - Whether any `@article` / arXiv preprint has since been accepted at a peer-reviewed venue (`CVPR`, `ICML`, `NeurIPS`, `ICLR`, `ECCV`, `ICCV`, etc.).
    - Return a clickable verification URL (DOI, OpenReview, proceedings, or Semantic Scholar) for every checked entry.
+2. **Full-Text Claim-Entailment Audit (`citation-checker` + `citation-check-viewer`, when installed):** Run in the **main session** (never inside sandboxed `research-critic`, which lacks network/MCP access):
+   - Follow `citation-checker` `SKILL.md` on the compiled manuscript PDF (or `.md` reference list) placed in `<artifact_dir>`, running its `uv run` scripts one at a time (`check_existence.py` -> `paper-finder` bulk download for claim-grounding references only -> `check_claims_against_fulltext_pdf.py`).
+   - Finish by following `citation-check-viewer` `SKILL.md`: call `load_audit` on the `citations_viewer_mcp` server and surface the clickable Citations Viewer sidecar link so Eric can inspect verbatim claim-vs-source highlights side-by-side.
 
 ### Phase 6: Consolidated Report Format
 Merge Phases 2 through 5 without redoing checks. Open with an explicit human-verification disclaimer (automated audits can have false positives and false negatives), then organize into:
@@ -74,5 +76,5 @@ Merge Phases 2 through 5 without redoing checks. Open with an explicit human-ver
 2. **Phase 2: Deterministic Python & `figcheck.py` Findings**
 3. **Phase 3: Rule-Batch LLM Findings** (Content, Language, Citations, Layout/Figures, Appendix)
 4. **Phase 4: Section-by-Section Holistic Review**
-5. **Phase 5: Reference Verification Table** (key, status, published venue upgrade if any, verification URL)
+5. **Phase 5: Reference & Claim-Entailment Verification Table** (key, existence/venue status, claim-entailment verdict or Citations Viewer link, verification URL)
 6. **Prioritized Action Items** (Must Fix / Should Fix / Optional Polish)
