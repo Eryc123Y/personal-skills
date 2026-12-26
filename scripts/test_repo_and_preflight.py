@@ -767,6 +767,72 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             self.assertTrue(any("STIXSerif" in f["message"] for f in rep_stix["bad_findings"]), rep_stix)
             self.assertEqual(rep_stix["ok_warnings"], 0, rep_stix)
 
+            # 4. Standalone TikZ preflight (1bp exact PDF width + helvet/newtxsf) & Decimal --data proofreader
+            tikz_preflight_script = REPO_ROOT / "academic-figures" / "scripts" / "tikz_preflight.py"
+            if shutil.which("pdflatex"):
+                data_json = tdir / "metrics.json"
+                data_json.write_text(json.dumps({"eta_share": 0.9052, "p_holm": 1.2e-4}), encoding="utf-8")
+                clean_tik = tdir / "clean_arch.tex"
+                clean_tik.write_text(
+                    "\\documentclass[tikz,border=0pt]{standalone}\n"
+                    "\\usepackage[T1]{fontenc}\n"
+                    "\\usepackage[scaled=0.92]{helvet}\n"
+                    "\\renewcommand{\\familydefault}{\\sfdefault}\n"
+                    "\\usepackage{amsmath}\n"
+                    "\\usepackage{newtxsf}\n"
+                    "\\usetikzlibrary{arrows.meta}\n"
+                    "\\begin{document}\n"
+                    "\\begin{tikzpicture}[x=1bp,y=1bp,>=Latex]\n"
+                    "  \\useasboundingbox (0,0) rectangle (234bp,90bp);\n"
+                    "  \\draw[line width=0.75pt] (6,8) rectangle (228,82);\n"
+                    "  \\node[font=\\sffamily\\fontsize{8}{9.5}\\selectfont] at (117,54) {Tap $F_3$ share 90.5\\%};\n"
+                    "  \\node[font=\\sffamily\\fontsize{7.5}{9}\\selectfont] at (117,28) {$p_{\\mathrm{H}} = 1.2\\text{e-}4$};\n"
+                    "\\end{tikzpicture}\n"
+                    "\\end{document}\n",
+                    encoding="utf-8",
+                )
+                p_tik = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf",
+                        "python", "-B", str(tikz_preflight_script), str(clean_tik),
+                        "--venue", "icml-single", "--json",
+                    ],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(p_tik.returncode, 0, p_tik.stderr or p_tik.stdout)
+                meta_tik = json.loads(p_tik.stdout)
+                self.assertEqual(meta_tik["errors"], 0, meta_tik["findings"])
+                self.assertEqual(meta_tik["warnings"], 0, meta_tik["findings"])
+
+                # Verify --data passes on matched 90.5% / 1.2e-4 and flags stray fabricated 88.4%
+                p_data_ok = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf",
+                        "python", "-B", str(figcheck_script), str(tdir / "clean_arch.pdf"),
+                        "--venue", "icml-single", "--data", str(data_json),
+                        "--expect-terms", "Tap,90.5%", "--json",
+                    ],
+                    capture_output=True, text=True, timeout=30,
+                )
+                meta_dok = json.loads(p_data_ok.stdout)
+                self.assertEqual(meta_dok["warnings"], 0, meta_dok["findings"])
+
+                wrong_json = tdir / "wrong.json"
+                wrong_json.write_text(json.dumps({"eta_share": 0.712}), encoding="utf-8")
+                p_data_bad = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf",
+                        "python", "-B", str(figcheck_script), str(tdir / "clean_arch.pdf"),
+                        "--venue", "icml-single", "--data", str(wrong_json),
+                        "--expect-terms", "MissingModule", "--json",
+                    ],
+                    capture_output=True, text=True, timeout=30,
+                )
+                meta_dbad = json.loads(p_data_bad.stdout)
+                bad_groups = {(f["level"], f["group"]) for f in meta_dbad["findings"]}
+                self.assertIn(("WARN", "provenance"), bad_groups)
+                self.assertIn(("WARN", "coverage"), bad_groups)
+
 
 if __name__ == "__main__":
     unittest.main()

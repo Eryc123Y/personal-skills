@@ -1,34 +1,41 @@
 #!/usr/bin/env python3
-"""figcheck: deterministic PDF print-fault auditor for academic figures.
+"""figcheck: deterministic PDF print-fault & provenance auditor for academic figures.
 
-Adapted from xzx34/PaperDraw (Apache-2.0) as a standalone zero-coupling CLI.
-Reads the compiled PDF directly, so it audits Matplotlib, HTML/Chrome, Typst,
-and LaTeX/TikZ outputs identically.
+Adapted from xzx34/PaperDraw (Apache-2.0) and extended with SciFig / PaperVizAgent
+layout checks as a standalone zero-coupling CLI. Reads the compiled PDF directly,
+so it audits Matplotlib, Typst, standalone LaTeX/TikZ, and HTML/Chrome outputs
+identically.
 
 Checks:
   page        matches target slot width (--width or --venue), single page only
   fonts       every face embedded; flags Type 3 glyph programs and serif/sans clashes
-  type        enforces --floor (default 6.5 pt) on labels while allowing short
-              adjacent optical sub/superscripts down to --script-floor (4.5 pt)
+  type        enforces --floor (default 6.5 pt) while allowing adjacent optical
+              sub/superscripts down to --script-floor (4.5 pt); flags tilted text
+              and global bold overuse
   jargon      warns on snake_case code identifiers or raw data/checkpoint filenames
   density     warns when total word count exceeds slot budget (85 single / 145 double)
+  canvas      warns on dead margins / protruding-legend bounding-box waste (< 60%)
   collisions  text on text, text clipped by page edge; warns on text over mark
               or line segment slicing through text (Liang-Barsky)
-  strokes     flags vector strokes thinner than 0.4 pt (fade in print)
+  strokes     flags hairlines (< 0.4 pt) and poster-heavy box outlines (> 2.2 pt)
+  coverage    optional --expect-terms check for planned Step-0 labels
+  provenance  optional --data Decimal scientific-notation numeric proofreader
 
 Run with uv:
-  uv run --no-project --with pymupdf python figcheck.py figure.pdf --venue icml-single
-  uv run --no-project --with pymupdf python figcheck.py figure.pdf --width 486 --floor 6.5
+  uv run --no-project --with pymupdf python figcheck.py figure.pdf --venue icml-double
+  uv run --no-project --with pymupdf python figcheck.py figure.pdf --width 486 --data results.json
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import decimal
 import json
 import pathlib
 import re
 import sys
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 sys.dont_write_bytecode = True
@@ -57,7 +64,7 @@ VENUE_WIDTHS_PT: dict[str, float] = {
 
 SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
 STYLE_SUFFIX_RE = re.compile(
-    r"(?:[-,](?:BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Roman|Medium|Light|Semibold))?(?:PS)?(?:MT)?$",
+    r"(?:[-,](?:BoldItalic|BoldOblique|Bold|Italic|Oblique|Regular|Roman|Medium|Light|Semibold|Regu|Bol|Ita))?(?:PS)?(?:MT)?$",
     re.IGNORECASE,
 )
 SNAKE_JARGON_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+\b")
@@ -65,8 +72,45 @@ FILE_JARGON_RE = re.compile(
     r"\b[\w.-]+\.(?:json|jsonl|csv|tsv|pt|pth|ckpt|safetensors|npy|npz|pkl|py|sh|yaml|yml)\b",
     re.IGNORECASE,
 )
-SERIF_FAMILIES = frozenset({"ComputerModern", "STIXSerif", "TimesNewRoman", "Times", "LibertinusSerif", "NewCM10", "DejaVuSerif", "NotoSerif"})
-SANS_FAMILIES = frozenset({"Arial/Helvetica", "DejaVuSans", "NotoSans", "Lexend", "Inter", "Roboto"})
+RAW_NUM_RE = re.compile(r"(?<![A-Za-z0-9_])[+-]?(?:\d+\.\d+|\d+)(?:[eE][+-]?\d+)?(?![A-Za-z0-9_])")
+PDF_DEC_RE = re.compile(
+    r"(?<![A-Za-z0-9_.])[+\-\u2212]?(?:\d+\.\d+(?:[eE][+\-\u2212]?\d+)?|\d+[eE][+\-\u2212]\d+)(?![A-Za-z0-9_])"
+)
+
+SERIF_FAMILIES = frozenset({
+    "ComputerModern",
+    "STIXSerif",
+    "TimesNewRoman",
+    "Times",
+    "LibertinusSerif",
+    "NewCM10",
+    "DejaVuSerif",
+    "NotoSerif",
+})
+SANS_FAMILIES = frozenset({
+    "Arial/Helvetica",
+    "DejaVuSans",
+    "NotoSans",
+    "Lexend",
+    "Inter",
+    "Roboto",
+})
+SANS_MATH_PREFIXES = (
+    "newcmmath",
+    "cambriamath",
+    "latinmodernmath",
+    "firamath",
+    "zsfmi",
+    "txsys",
+    "txexs",
+    "txsya",
+    "txsyb",
+    "txsyc",
+    "ntxsy",
+    "ntxex",
+    "sfmath",
+    "mathkerncmssi",
+)
 
 
 def _classify_font_family(base_name: str) -> str:
@@ -77,14 +121,29 @@ def _classify_font_family(base_name: str) -> str:
     low = clean.lower()
     if low.startswith(("stixgeneral", "stixtwo")) and "sans" not in low:
         return "STIXSerif"
-    if low.startswith(("stix", "newcmmath", "cambriamath", "latinmodernmath")):
+    if low.startswith("stix") or low.startswith(SANS_MATH_PREFIXES):
         return "<math-companion>"
     if re.match(r"^cm(?:r|mi|sy|ex|bx|ti)\d*$", low):
         return "ComputerModern"
+    if re.match(r"^cmss(?:i|bx)?\d*$", low):
+        return "Arial/Helvetica"
     fam = STYLE_SUFFIX_RE.sub("", clean).replace("-", "").replace(" ", "")
-    if fam.lower() in ("arial", "helvetica", "helveticaneue", "liberationsans"):
+    if fam.lower() in (
+        "arial",
+        "helvetica",
+        "helveticaneue",
+        "liberationsans",
+        "nimbussanl",
+        "texgyreheros",
+    ):
         return "Arial/Helvetica"
     return fam
+
+
+def _is_bold_span(sp: dict[str, Any]) -> bool:
+    font_name = str(sp.get("font", "")).lower()
+    flags = int(sp.get("flags", 0))
+    return bool(flags & 16) or ("bold" in font_name) or font_name.endswith(("-bol", "bx"))
 
 
 def _is_optical_script(
@@ -144,6 +203,71 @@ def seg_hits(p: pymupdf.Point, q: pymupdf.Point, r: pymupdf.Rect) -> bool:
     return True
 
 
+def _load_source_decimals(data_paths: list[pathlib.Path]) -> list[Decimal]:
+    """Extract finite Decimal values from reference JSON/CSV/text files."""
+    vals: list[Decimal] = []
+    seen: set[Decimal] = set()
+    for p in data_paths:
+        if not p.is_file():
+            continue
+        txt = p.read_text(encoding="utf-8", errors="replace")
+        for tok in RAW_NUM_RE.findall(txt):
+            if len(tok) > 24:
+                continue
+            try:
+                d = Decimal(tok)
+            except InvalidOperation:
+                continue
+            if not d.is_finite() or abs(d.as_tuple().exponent) > 30:
+                continue
+            for cand in (d, abs(d)):
+                if cand not in seen:
+                    seen.add(cand)
+                    vals.append(cand)
+    return vals
+
+
+def _find_stray_decimals(full_text: str, source_vals: list[Decimal]) -> list[str]:
+    """Return printed decimals/scientific values not matching any source number (or 100*source)."""
+    if not source_vals:
+        return []
+    strays: list[str] = []
+    for raw_tok in PDF_DEC_RE.findall(full_text):
+        norm = raw_tok.replace("\u2212", "-")
+        try:
+            v = abs(Decimal(norm))
+        except InvalidOperation:
+            continue
+        exp = v.as_tuple().exponent
+        if not isinstance(exp, int) or abs(exp) > 20:
+            continue
+        # Ignore common round axis tick steps (0.0, 0.2, 0.25, 0.5, 0.75, 1.0, 0.05, 0.1, 0.01)
+        if v in {
+            Decimal("0"),
+            Decimal("0.01"),
+            Decimal("0.015"),
+            Decimal("0.02"),
+            Decimal("0.03"),
+            Decimal("0.05"),
+            Decimal("0.1"),
+            Decimal("0.2"),
+            Decimal("0.25"),
+            Decimal("0.5"),
+            Decimal("0.75"),
+            Decimal("1.0"),
+        }:
+            continue
+        tol = Decimal("0.5001").scaleb(exp)
+        matched = False
+        for src in source_vals:
+            if abs(src - v) <= tol or abs(src * Decimal(100) - v) <= tol:
+                matched = True
+                break
+        if not matched and raw_tok not in strays:
+            strays.append(raw_tok)
+    return strays
+
+
 def check(
     pdf: pathlib.Path,
     width: float | None = None,
@@ -151,6 +275,9 @@ def check(
     width_tol: float = 0.75,
     script_floor: float = DEFAULT_SCRIPT_FLOOR,
     max_words: int | None = None,
+    allow_tex_math: bool = False,
+    expect_terms: list[str] | None = None,
+    data_files: list[pathlib.Path] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[tuple[str, str, str]]]:
     """Audit a PDF figure and return structured metadata, fact lines, and findings."""
     with pymupdf.open(pdf) as doc:
@@ -179,6 +306,8 @@ def check(
                 continue
             seen_fonts.add(fkey)
             fam = _classify_font_family(base)
+            if fam == "ComputerModern" and allow_tex_math:
+                fam = "<math-companion>"
             if fam != "<math-companion>":
                 text_families.add(fam)
             fonts_info.append({"name": base, "family": fam, "kind": kind, "embedded": embedded, "ext": ext})
@@ -210,12 +339,34 @@ def check(
         sizes = collections.Counter(round(sp["size"] * 2) / 2 for sp in spans)
         word_count = sum(len(sp["text"].split()) for sp in spans)
         optical_scripts = 0
+        base_spans: list[dict[str, Any]] = []
+        tilted_samples: list[str] = []
         for sp in spans:
+            dx, dy = sp["dir"]
+            if 0.10 < abs(dx) < 0.98 and 0.10 < abs(dy) < 0.98:
+                tilted_samples.append(sp["text"].strip()[:24])
             if sp["size"] < floor - 0.05:
                 if _is_optical_script(sp, spans, floor=floor, script_floor=script_floor):
                     optical_scripts += 1
                     continue
                 found.add(("ERROR", "type", f"{sp['size']:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
+            else:
+                base_spans.append(sp)
+
+        if tilted_samples:
+            found.add((
+                "WARN",
+                "type",
+                f"tilted/diagonal text span(s) ({', '.join(tilted_samples[:3])}); prefer horizontal or 90-deg axis labels",
+            ))
+        if len(base_spans) >= 10:
+            bold_ratio = sum(_is_bold_span(sp) for sp in base_spans) / float(len(base_spans))
+            if bold_ratio > 0.55:
+                found.add((
+                    "WARN",
+                    "type",
+                    f"bold text overused ({bold_ratio:.0%} of labels); keep regular weight inside boxes and ticks",
+                ))
 
         if sizes:
             size_str = ", ".join(f"{s:g} pt x{n}" for s, n in sorted(sizes.items()))
@@ -224,7 +375,6 @@ def check(
         script_note = f", {optical_scripts} optical script(s)" if optical_scripts else ""
         facts.append(f"type       {size_str}  ({word_count} words{script_note})")
 
-        # Code-jargon & raw filename scan across line texts
         line_texts = [
             "".join(sp["text"] for sp in line["spans"])
             for block in page.get_text("dict")["blocks"]
@@ -271,13 +421,45 @@ def check(
         widths: collections.Counter[float] = collections.Counter()
         marks: list[pymupdf.Rect] = []
         segs: list[tuple[pymupdf.Point, pymupdf.Point]] = []
+        content_rects: list[pymupdf.Rect] = [pymupdf.Rect(sp["bbox"]) for sp in spans]
+        for img in page.get_images(full=True):
+            for ir in page.get_image_rects(img[0]):
+                if not ir.is_empty:
+                    content_rects.append(ir)
+
+        heavy_box_max = 0.0
         for d in page.get_drawings():
             r = d["rect"]
+            is_bg = (
+                r.width >= 0.97 * W
+                and r.height >= 0.97 * H
+                and d.get("color") is None
+            )
+            if not is_bg and not r.is_empty:
+                content_rects.append(r)
             if d.get("fill") is not None and 1.5 <= r.width <= 12 and 1.5 <= r.height <= 12:
                 marks.append(r)
             if d.get("color") is not None and d.get("width"):
-                widths[round(float(d["width"]), 2)] += 1
+                sw = round(float(d["width"]), 2)
+                widths[sw] += 1
                 segs += [(it[1], it[2]) for it in d["items"] if it[0] == "l"]
+                if any(it[0] == "re" for it in d["items"]) and r.width > 18 and r.height > 10:
+                    heavy_box_max = max(heavy_box_max, sw)
+
+        canvas_util = 1.0
+        if content_rects and W > 0 and H > 0:
+            union_r = pymupdf.Rect(content_rects[0])
+            for cr in content_rects[1:]:
+                union_r |= cr
+            union_r &= page.rect
+            canvas_util = max(0.0, min(1.0, union_r.get_area() / (W * H)))
+            facts.append(f"canvas     {canvas_util:.0%} bbox utilization ({union_r.width:.1f} x {union_r.height:.1f} pt)")
+            if H >= 110.0 and canvas_util < 0.60:
+                found.add((
+                    "WARN",
+                    "canvas",
+                    f"content bbox fills only {canvas_util:.0%} of canvas; trim dead margins or protruding legend",
+                ))
 
         for a, sa in boxes:
             t = sa["text"].strip()[:32]
@@ -291,6 +473,37 @@ def check(
             facts.append("strokes    " + ", ".join(f"{w:g} pt x{n}" for w, n in sorted(widths.items())))
             if min(widths) < 0.4:
                 found.add(("WARN", "strokes", f"thinnest stroke {min(widths):g} pt; under 0.4 pt fades in print"))
+            if heavy_box_max > 2.2:
+                found.add((
+                    "WARN",
+                    "strokes",
+                    f"heavy container border {heavy_box_max:g} pt (> 2.2 pt) creates poster-like outline",
+                ))
+
+        missing_terms: list[str] = []
+        if expect_terms:
+            norm_haystack = re.sub(r"\s+", " ", full_text).lower()
+            for term in expect_terms:
+                clean_term = re.sub(r"\s+", " ", term.strip()).lower()
+                if clean_term and clean_term not in norm_haystack:
+                    missing_terms.append(term.strip())
+            if missing_terms:
+                found.add((
+                    "WARN",
+                    "coverage",
+                    f"expected label(s) missing from PDF text: {', '.join(missing_terms[:5])}",
+                ))
+
+        stray_numbers: list[str] = []
+        if data_files:
+            src_vals = _load_source_decimals(data_files)
+            stray_numbers = _find_stray_decimals(full_text, src_vals)
+            if stray_numbers:
+                found.add((
+                    "WARN",
+                    "provenance",
+                    f"printed decimal(s) unmatched in --data source(s): {', '.join(stray_numbers[:6])}",
+                ))
 
     sorted_findings = sorted(found)
     errors = sum(level == "ERROR" for level, _, _ in sorted_findings)
@@ -300,6 +513,7 @@ def check(
         "width_pt": round(W, 2),
         "height_pt": round(H, 2),
         "pages": page_count,
+        "canvas_utilization": round(canvas_util, 4),
         "fonts": fonts_info,
         "text_families": sorted(text_families),
         "type3_count": type3,
@@ -307,6 +521,8 @@ def check(
         "optical_script_count": optical_scripts,
         "word_count": word_count,
         "jargon_hits": jargon_hits,
+        "missing_terms": missing_terms,
+        "stray_numbers": stray_numbers,
         "errors": errors,
         "warnings": warnings,
         "findings": [
@@ -319,12 +535,7 @@ def check(
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("pdf", type=pathlib.Path, help="Figure PDF to audit")
-    ap.add_argument(
-        "--width",
-        type=float,
-        default=None,
-        help="Expected width in pt (pass 0 to skip width check)",
-    )
+    ap.add_argument("--width", type=float, default=None, help="Expected width in pt (pass 0 to skip width check)")
     ap.add_argument(
         "--venue",
         choices=sorted(VENUE_WIDTHS_PT),
@@ -344,12 +555,29 @@ def main() -> int:
         default=None,
         help=f"Word budget warning threshold (default {SINGLE_COL_MAX_WORDS} single-col / {DOUBLE_COL_MAX_WORDS} double-col; 0 disables)",
     )
+    ap.add_argument(
+        "--allow-tex-math",
+        action="store_true",
+        help="Allow Computer Modern TeX math alongside sans-serif node labels",
+    )
+    ap.add_argument(
+        "--expect-terms",
+        type=str,
+        default="",
+        help="Comma-separated expected module/axis labels to verify in rendered PDF text",
+    )
+    ap.add_argument(
+        "--data",
+        type=pathlib.Path,
+        nargs="*",
+        default=[],
+        help="Reference JSON/CSV/TEX file(s) to proofread printed decimal/scientific values against",
+    )
     ap.add_argument("--json", action="store_true", help="Output structured JSON report")
     args = ap.parse_args()
 
-    target_width = args.width
-    if args.venue:
-        target_width = VENUE_WIDTHS_PT[args.venue]
+    target_width = VENUE_WIDTHS_PT[args.venue] if args.venue else args.width
+    terms = [t for t in args.expect_terms.split(",") if t.strip()] if args.expect_terms else None
 
     meta, facts, found = check(
         args.pdf,
@@ -358,6 +586,9 @@ def main() -> int:
         width_tol=args.width_tol,
         script_floor=args.script_floor,
         max_words=args.max_words,
+        allow_tex_math=args.allow_tex_math,
+        expect_terms=terms,
+        data_files=args.data or None,
     )
     if args.json:
         print(json.dumps(meta, indent=2, ensure_ascii=False))

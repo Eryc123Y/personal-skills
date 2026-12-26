@@ -22,10 +22,11 @@ Assign color strictly by semantic role and keep it invariant across panels:
 ## 3. Step-by-Step Hybrid Pipeline
 
 ### Step 1: Generate Zero-Text Pure-White Insets
-Brief native `image-generator` with explicit negative constraints:
+Brief native `image-generator` with concrete geometric and negative constraints:
 - Solid pure white `#FFFFFF` background with clean margins on all sides (no shadows spilling onto edges, no gray gradient studio backdrop).
 - **Zero text, zero letters, zero numbers, zero arrows with labels, zero watermarks.**
-- Explicit hex colors matching the target vector palette and clear horizontal/vertical spacing between sub-objects that will receive vector callouts.
+- **Ban vague style buzzwords (`CCF-Figure`):** never prompt with `"high-end"`, `"sci-fi"`, `"futuristic"`, or `"tech aesthetic"` (which trigger neon glows and commercial poster chrome); specify flat-shaded matte technical illustration, explicit hex colors matching Figure 1's locked palette, and clear spacing between objects receiving vector callouts.
+- Explicit negative suffix: `No drop shadows, glow effects, neon gradients, textures, or poster borders.`
 
 Inspect the raw output image immediately. Regenerate if any stray letter, garbled glyph, wrong object count, or edge-touching crop appears.
 
@@ -38,14 +39,11 @@ uv run --no-project --with pillow --with numpy \
 `prep_inset.py` turns near-white JPEG compression haze into exact `#FFFFFF`, trims uneven margins with uniform padding, writes lossless PNG, and outputs `aspect` plus horizontal `center_frac` anchors for every distinct subject inside `--anchor-band` so vector labels align deterministically.
 
 ### Step 3: Vector Assembly & Compilation
-- **Typography rule:** Match the rest of the paper with **Arial / Helvetica** for labels and native Typst math italic (`$y_"p"$`, `$Delta d$`) for variables and equations.
-- **Typst/CeTZ compilation:**
-  ```bash
-  typst compile figure.typ figure.pdf
-  typst compile --format png --ppi 240 figure.typ figure.png
-  ```
-- **HTML/SVG compilation (alternative when math is simple):** Embed `<img src="clean_inset.png" />` inside a pinned `@page` HTML/SVG layout and render via `scripts/printpage.py`.
-- **Deterministic check:** Run `scripts/figcheck.py` on the resulting vector `.pdf` to verify exact width, embedded fonts, legible text size, and zero vector label collisions, then visually inspect the rendered `.png` against `references/critic-checklist.md`.
+- **Typography rule:** Match the rest of the paper with **Arial / Helvetica** for labels and consistent sans-serif or TeX math for equations.
+- **Typst + `Tiptoe 0.4.0` / `CeTZ 0.5.3` compilation (recommended):** `#import "@preview/tiptoe:0.4.0"` places lightweight configurable vector callout arrows directly over `#image("clean_inset.png")` without full canvas boilerplate; audit in one step via `scripts/typst_preflight.py --venue <slot>`.
+- **Standalone LaTeX `TikZ` compilation:** Embed `\includegraphics` inside `\begin{tikzpicture}[x=1bp,y=1bp]` (`\useasboundingbox`) and audit via `scripts/tikz_preflight.py --venue <slot>`.
+- **HTML/SVG compilation (math-free fallback):** Embed `<img src="clean_inset.png" />` inside a pinned `@page` HTML/SVG layout and render via `scripts/printpage.py`.
+- **Visual critic pass:** Inspect the rendered `.png` in three passes (`Components -> Arrows -> Text`) against `references/critic-checklist.md`, explicitly fact-checking the toy 3D geometry/ordering shown in the inset.
 
 ## 4. Host Capability Boundary
 

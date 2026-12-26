@@ -1,111 +1,102 @@
-# Route B: Vector Diagrams (HTML/SVG -> Chrome PDF, Typst/CeTZ, TikZ)
+# Route B: Vector Diagrams (Standalone LaTeX TikZ, Typst CeTZ/Fletcher, HTML/SVG)
 
-Use pure vector code for architecture pipelines, dataflow schematics, causal/routing graphs, and side-by-side method comparisons (`Old vs. Ours`). Code keeps every label editable, arrows exact, and text infinitely sharp when zoomed in the PDF.
+Use native vector diagram engines for architecture pipelines, causal/routing graphs, and side-by-side mechanism comparisons (`Prior vs. Ours`). **Never** hand-code complex neural network or protocol flowcharts using Matplotlib `Rectangle`/`FancyArrowPatch`, and **never** embed raw `.svg` files directly in LaTeX (always compile to a `1.0x`-width vector `.pdf`).
 
-## 1. Tool Selection Inside Route B
+## 1. Engine Selection Inside Route B
 
-| Tool | Best For | Compilation Command |
+| Engine | Best For | Single-Command Preflight (`Compile + PNG + figcheck`) |
 | :--- | :--- | :--- |
-| **HTML/CSS Grid + Inline SVG (recommended default)** | Architecture diagrams, multi-panel conceptual overviews, clean side-by-side comparisons, rapid multi-option layout exploration (3 options in one `.html`) | `uv run --no-project --with pymupdf python <skill-dir>/scripts/printpage.py fig.html fig.pdf` |
-| **Typst + CeTZ / Fletcher** | Math-heavy schematics (equations inside nodes, subscripts, integrals, tensor slots), Hybrid Banana vector overlays | `typst compile fig.typ fig.pdf && typst compile --format png --ppi 240 fig.typ fig.png` |
-| **LaTeX TikZ** | Small inline math diagrams that must share exact LaTeX preamble macros | `latexmk -pdf -interaction=nonstopmode fig.tex` |
+| **Standalone LaTeX `TikZ` (preferred for LaTeX manuscripts & math-rich circuits)** | Compact-to-medium decoder/architecture topologies, causal DAGs, operator circuits (`\oplus`, `\otimes`), diagrams matching exact LaTeX notation (`bestpaper-writing` style) | `uv run --no-project --with pymupdf python <skill-dir>/scripts/tikz_preflight.py fig.tex --venue icml-double` |
+| **Typst + `CeTZ 0.5.3` / `Fletcher 0.6.0` / `Tiptoe 0.4.0` (preferred for fast multi-panel layouts & Route C overlays)** | Structured node-edge architectures (`fletcher`), coordinate geometry (`cetz`), lightweight vector callout arrows over 3D insets (`tiptoe`) | `uv run --no-project --with pymupdf python <skill-dir>/scripts/typst_preflight.py fig.typ --venue icml-double` |
+| **HTML/CSS Grid + Inline SVG (math-free boards only)** | Multi-column comparison boards with **zero** nontrivial math equations (avoid `TextPath` Bezier math hacks and Bootstrap gray cards) | `uv run --no-project --with pymupdf python <skill-dir>/scripts/printpage.py fig.html fig.pdf` |
 
-## 2. Topology & Princeton Academic Diagram Style Rules
+*(Scope guardrail from `AutoFigure` / `TikZilla`: keep TikZ structured with modular coordinates or `matrix`/`positioning` at `<= 12` primary blocks; for sprawling multi-panel composite figures combining a schematic with data bars, render the schematic in TikZ/Typst and assemble sub-figures cleanly or keep each panel simple.)*
 
-1. **Choose topology by claim role (no reflex 3-box pipelines):** Do not force every paper into `Input -> Model -> Output`. Use *side-by-side contrast* or *local zoom-in* for mechanism/probing papers, *controlled protocol/matrix* for evaluation benchmarks, and *closed-loop cycles* (with a visibly closed feedback arrow) for embodied/RL/iterative systems.
-2. **Hard capacity budget (one core storyline):** Cap single-column diagrams (`234-252 pt`) at `5-7` primary blocks, `6-10` arrows, and `<= 85` words; cap double-column diagrams (`396-515 pt`) at `8-12` primary blocks, `12-18` arrows, and `<= 145` words. Move secondary sub-pipelines to the appendix, and translate all `snake_case` code identifiers into manuscript terms/symbols.
-3. **Side-by-side contrast (`Prior vs. Ours`):** When isolating a failure or proposing a cleaner mechanism, pair baseline and proposed paths with identical module notation and concrete numbers/shapes so the delta reads in 3 seconds.
-4. **Pure black primary ink:** Text, thin box borders (`0.75` to `1.0 pt`), and arrows default to pure black (`#000000`) or deep slate (`#132737`). Gray is strictly secondary; never make medium gray the darkest ink on the canvas (webpage look).
-5. **Do not bold diagram text globally:** Regular weight Arial/Helvetica reads cleaner inside boxes. Bold at most 1 to 2 focal words or panel headers (`(a)`, `(b)`).
-6. **Tight box fit and short arrows:** Size boxes cleanly around their labels (no cavernous empty padding on all four sides). Keep arrows short so they bridge the gap cleanly rather than leaving giant empty spans with tiny floating arrows.
-7. **Thin, sharp, borderless arrows:** Use crisp straight/orthogonal black arrows with sharp triangular arrowheads (`markerWidth="6" markerHeight="6"`). Use solid lines for primary forward flow and dashed lines for auxiliary/residual/frozen paths.
-8. **Colored background blocks instead of dividing lines:** Group related stages with pale tinted background panels (`#F4F7FA`, `#EEF5FC`, `#FDF3EC`) separated by clean white gaps rather than heavy divider lines. Dark fill + crisp white text works well for highlighting one key operator block.
-9. **Closed containers:** Large colored prompt or stage boxes must close cleanly on all four sides.
+## 2. Structural Visual Grammar (`PaperVizAgent` + `CCF-Figure` + Princeton Style)
 
-## 3. Anti-AI-HTML Checklist (Avoid These Webpage Artifacts)
+1. **Shape-by-role encoding:** Do not draw every concept as an identical box:
+   - *Data / tensors / feature maps*: sharp-cornered rectangles, stacked slices, or compact grids.
+   - *Compute / model modules*: clean thin-bordered rectangles (`rounded corners=1.5pt` max; layered stack for `x L` repeated blocks).
+   - *Routing / gating / filter decisions*: compact diamond, split junction, or inline operator circle (`\oplus`, `\otimes`).
+   - *Memory / KV cache / storage*: cylinder or indexed slot bank.
+2. **Connector-by-role encoding:**
+   - *Tensor & architecture flow*: crisp straight or orthogonal/elbow arrows (`0.75-0.9 pt`, sharp `Latex` or `Stealth` head).
+   - *Feedback / iterative / RL loops*: smooth curved return arc visually closing the loop.
+   - *Line style*: solid black/slate = primary forward/inference path; dashed = frozen reference, auxiliary loss, gradient, or training-only path.
+3. **Highlight only the delta:** Keep frozen/reused backbone and readout blocks muted light gray (`#F1F5F9` fill, `#64748B` `0.7 pt` border); apply saturated semantic accents (`#0072B2`, `#D55E00`, `#009E73`) strictly to the causal intervention or novel module.
+4. **Hard text & density discipline:** Regular-weight Arial/Helvetica inside nodes (bold at most `(a)` headers or 1-2 focal terms), `<= 15` words per box (never paste full prose sentences into boxes), and pale background stage zones (`10-15%` tint) instead of heavy outer container frames (`<= 1.0 pt` border max).
 
-- NO ALL-CAPS category labels (`INPUT LAYER`, `ENCODER STAGE`) in letter-spaced gray text.
-- NO soft CSS `box-shadow` cards, gradient buttons, rounded glossy pills, or cartoon emoji/icons.
-- NO gray curved bezier noodles when orthogonal or straight black arrows are clearer.
-- NO baked-in figure caption (`Figure 1: ...`) inside the HTML canvas.
+## 3. Anti-AI-Slop Red Lines (`PaperDraw` + `PaperVizAgent`)
 
-## 4. Exact-Point HTML + Inline SVG Template
+- NO nested rounded gray dashboard cards (`#F8FAFC` card-inside-card web admin look).
+- NO ALL-CAPS letter-spaced gray kickers, middle-dot separators (`·`), bold-italic headings, or sentence-long panel titles (`(a) Short 2-5 word noun phrase` only).
+- NO decorative placeholder gray bars, drop shadows, conspicuous fill gradients, glossy pills, or cliché icons (robots, gears, magnifying glasses).
+- NO AI-default `"violet + teal + orange"` palette combo, and NO baked-in `Figure 1:` caption text inside the canvas.
 
-Every HTML diagram MUST pin its print dimensions in points via `@page` and match `body` exactly so `printpage.py` prints a single exact-width vector PDF:
+## 4. Tested Exact-Width Templates
 
-```html
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    @page { size: 486pt 160pt; margin: 0; }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      width: 486pt;
-      height: 160pt;
-      background: #ffffff;
-      font-family: Arial, Helvetica, "DejaVu Sans", sans-serif;
-      font-size: 8pt;
-      color: #000000;
-      -webkit-print-color-adjust: exact;
-      print-color-adjust: exact;
-    }
-    .canvas {
-      position: relative;
-      width: 486pt;
-      height: 160pt;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10pt;
-      padding: 6pt;
-    }
-    .panel {
-      background: #f5f7fa;
-      padding: 8pt;
-      display: flex;
-      flex-direction: column;
-      gap: 6pt;
-    }
-    .panel-title { font-size: 8.5pt; font-weight: 600; color: #000000; }
-    .box {
-      border: 0.8pt solid #000000;
-      background: #ffffff;
-      padding: 4pt 7pt;
-      text-align: center;
-      font-weight: 400;
-      line-height: 1.25;
-    }
-    .box.ours {
-      background: #1b76d2;
-      color: #ffffff;
-      border-color: #1b76d2;
-    }
-  </style>
-</head>
-<body>
-  <div class="canvas">
-    <div class="panel">
-      <div class="panel-title">(a) Baseline routing</div>
-      <div class="box">Monocular encoder</div>
-      <div class="box">Unconditioned decoder</div>
-    </div>
-    <div class="panel">
-      <div class="panel-title">(b) Proposed view-aware routing</div>
-      <div class="box">Monocular encoder</div>
-      <div class="box ours">View-routed decoder block</div>
-    </div>
-  </div>
-</body>
-</html>
+### A. Standalone LaTeX `TikZ` (`pdflatex`, exact `bp` = `1/72 in` PDF points, zero Type 3)
+TeX `1 pt` is `1/72.27 in` (`486pt` = `484.2` PDF pt, which fails slot checks!). Always use **`bp`** (`1 bp = 1/72 in`) in `\useasboundingbox` and `x=1bp, y=1bp`:
+
+```latex
+\documentclass[tikz,border=0pt]{standalone}
+\usepackage[T1]{fontenc}
+\usepackage[scaled=0.92]{helvet}     % Embedded Helvetica Type 1 outlines
+\renewcommand{\familydefault}{\sfdefault}
+\usepackage{amsmath}
+\usepackage{newtxsf}                 % Sans-serif math matching Helvetica ($F_3$, $\eta_{\mathrm{bg}}$)
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+
+\definecolor{cOurs}{HTML}{0072B2}
+\definecolor{cWarn}{HTML}{D55E00}
+\definecolor{cSafe}{HTML}{009E73}
+\definecolor{cFrozBg}{HTML}{F1F5F9}
+\definecolor{cFrozEdge}{HTML}{64748B}
+
+\tikzset{
+  >=Latex,
+  base/.style={font=\sffamily\fontsize{7.5}{9}\selectfont, text=black, align=center},
+  frozen/.style={base, draw=cFrozEdge, fill=cFrozBg, line width=0.7pt, rounded corners=1.5pt, inner sep=3.5pt},
+  delta/.style={base, draw=cOurs, fill=cOurs!12, line width=0.85pt, rounded corners=1.5pt, inner sep=3.5pt},
+  tensor/.style={base, draw=black!80, fill=white, line width=0.7pt, inner sep=3pt},
+  flow/.style={-{Latex[length=4.2bp,width=3.2bp]}, line width=0.75pt, draw=black!85},
+  swap/.style={-{Latex[length=4.6bp,width=3.5bp]}, line width=1.1pt, draw=cOurs},
+}
+
+\begin{document}
+\begin{tikzpicture}[x=1bp, y=1bp]
+  % Exact ICML double-column width = 486bp (single-column = 234bp):
+  \useasboundingbox (0,0) rectangle (486bp, 120bp);
+  \node[frozen] (enc) at (70, 60) {Frozen Backbone};
+  \node[delta]  (tap) at (220, 60) {Swap Tap $F_3$};
+  \node[frozen] (dec) at (380, 60) {Readout $\eta_{\mathrm{bg}} = M/S$};
+  \draw[flow] (enc) -- (tap);
+  \draw[swap] (tap) -- (dec);
+\end{tikzpicture}
+\end{document}
 ```
+*(If a figure deliberately uses Computer Modern math to mirror body equations verbatim, omit `\usepackage{newtxsf}` and pass `--allow-tex-math` to `tikz_preflight.py` / `figcheck.py`.)*
 
-Render and audit:
-```bash
-uv run --no-project --with pymupdf python <skill-dir>/scripts/printpage.py fig.html fig.pdf
-uv run --no-project --with pymupdf python <skill-dir>/scripts/figcheck.py fig.pdf --width 486 --floor 6.5
+### B. Typst + `CeTZ 0.5.3` / `Fletcher 0.6.0` / `Tiptoe 0.4.0` (exact `pt` PDF)
+
+```typst
+#import "@preview/cetz:0.5.3" as cetz
+#import "@preview/fletcher:0.6.0" as fletcher: diagram, node, edge
+
+#set page(width: 486pt, height: 120pt, margin: 0pt, fill: white)
+#set text(font: ("Arial", "Helvetica"), size: 7.5pt, fill: rgb("#111827"))
+
+#place(top + left, dx: 8pt, dy: 14pt)[
+  #diagram(
+    spacing: (18pt, 12pt),
+    node-stroke: 0.75pt + rgb("#64748B"),
+    node-fill: rgb("#F1F5F9"),
+    node-corner-radius: 1.5pt,
+    node((0, 0), [Frozen Backbone]),
+    edge("->", stroke: 0.75pt + black),
+    node((1, 0), [Swap Tap $F_3$], fill: rgb("#E6F2FA"), stroke: 0.9pt + rgb("#0072B2")),
+    edge("->", stroke: 1.0pt + rgb("#0072B2")),
+    node((2, 0), [Spacing $eta_"bg" = M / S$]),
+  )
+]
 ```
-
-## 5. Multi-Option Exploration Tip (Figure 1 / Overview)
-
-Before polishing a major method diagram, sketch 2 to 3 distinct structural layouts (for example: left-to-right flow vs top-down stacked contrast vs macro-micro breakout) so Eric can pick the clearest visual metaphor in one glance before locking final typography and arrows.
