@@ -13,7 +13,9 @@ After `figcheck.py` passes cleanly, inspect the high-DPI `.png` in **three separ
    - **Non-rectangular LaTeX dead zone:** a protruding legend, stray callout, or lopsided branch that leaves `> 35-40%` of the rectangular float canvas blank (`figcheck.py` `WARN canvas`).
    - **Redundant bar-top numbers (`>= 8` bars):** numeric labels printed atop every bar when a panel has `>= 8` bars (keep direct bar-end labels only on compact `< 8`-bar summaries).
    - **Redundant prose legend:** a text box explaining in prose (`"Blue boxes indicate..."`) what inline labels or standard visual grouping already show.
-3. **Readability & Anti-Slop Vetos:**
+3. **Readability, Pure-Black-Ink & Anti-Slop Vetos:**
+   - **Multi-colored text / web UI chrome (`figcheck.py` `ERROR ink` / `ERROR slop`):** blue/orange/green colored labels or formulas, Notion-style `border-left` colored vertical callout stripes, colored sidebar group brackets `[`, or un-axised web progress-bar gauges.
+   - **Image-starved CV/3D teasers:** a CV/3D Figure 1 / Teaser lacking real RGB reference photographs (`< 55%` visual plate area) or using rainbow `turbo`/`jet` colormaps on ordered depth/scalar maps instead of `viridis`/`magma`.
    - Occluded labels, legends covering curves/bars, chaotic spaghetti arrow crossings, or unembedded / Type 3 / mismatched `STIXGeneral` serif math fonts (`figcheck.py` `ERROR` / `WARN`).
    - Webpage gray-card-inside-card dashboards, middle-dot (`·`) headers, sentence-long `(a)` panel titles, drop shadows, conspicuous gradients, cartoon icons, or baked-in `Figure 1:` captions.
 

@@ -82,13 +82,13 @@ uv run --no-project --with pymupdf --with pillow python -B \
 
 ## Handoff Contract: Figure & Table Plan (to `academic-figures`)
 
-Whenever a writing pass identifies or revises a figure or table, output this compact block so `paper-illustrator` / `academic-figures` can execute without guesswork:
+Whenever a writing pass identifies or revises a figure or table, output this compact block so `paper-illustrator` / `academic-figures` can execute without guesswork. **Anti-slop brief rule:** for CV/3D/video Figure 1 or front-door teasers, always specify real input RGB photographs + real model output map/crop paths (`>= 55%` visual area); never prescribe web-style KPI progress bars, Notion callout stripes, or prose bullet lists inside figure canvases.
 
 ```markdown
 ### Figure / Table Plan Entry
-- **ID & Slot:** `fig:overview` | ICML double-column (`486 pt`) | Route B (HTML/SVG) or Route C (Hybrid)
+- **ID & Slot:** `fig:overview` | ICML double-column (`486 pt`) or single-column (`234 pt`) | Route A / B (TikZ or Typst) / C / D
 - **Single Takeaway Claim:** <one sentence a scanner must grasp without reading body text>
-- **Data / Provenance Source:** <path to JSON/CSV/PROVENANCE.json, or "conceptual only (no data)">
-- **Required Elements & Contrast:** <inputs, modules, baseline vs Ours, shared semantic color role>
-- **Draft Caption:** <self-contained caption stating metric, error bars, n, and key finding>
+- **Data & Real Visual Assets:** <exact paths to JSON/CSV/NPZ and real RGB/depth/feature crops; never invent numbers>
+- **Visual Contrast & Positive Primitives:** <real input vs output plates or frozen-gray vs delta-fill modules; pure black text labels>
+- **Draft Caption:** <takeaway-first self-contained caption stating metric, error bars, n, and key finding>
 ```

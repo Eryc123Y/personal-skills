@@ -1,41 +1,37 @@
 ---
 name: academic-figures
 description: >-
-  Publication-grade vector figures, schematics, qualitative grids, and LaTeX
-  tables for ML/CV/3D papers (exact-pt PDF + figcheck audit). Use for formal
-  manuscripts; use research-visuals for report PNGs, d2-diagram for software
-  architecture, and generative_ui for interactive widgets.
+  Publication-grade vector figures, front-door teasers, standalone LaTeX TikZ
+  or Typst schematics, Matplotlib data plots, qualitative grids, and LaTeX
+  tables for ML/CV/3D papers (1:1 venue-pt PDF, pure-black-ink discipline, and
+  deterministic anti-UI-slop figcheck audit). Use for all formal manuscripts;
+  use research-visuals for report PNGs and d2-diagram for software architecture.
 ---
 
 # Academic Figures
 
-Produce camera-ready figures, diagrams, qualitative grids, and tables for top ML/CV venues (ICML, NeurIPS, ICLR, CVPR, ICCV, ECCV, SIGGRAPH). A reader scanning only the figures, tables, and captions should grasp every core claim without reading the body text.
+Produce camera-ready figures, teasers, diagrams, qualitative grids, and tables for top ML/CV venues (ICML, NeurIPS, ICLR, CVPR, ICCV, ECCV, SIGGRAPH). A reader scanning only the figures, tables, and captions should grasp every core claim without reading the body text.
 
-## Step 0: Pre-Draw Spec & Capacity Gate (Mandatory)
+## Step 0: Pre-Draw Spec, Top-Venue Anchor & Capacity Gate (Mandatory)
 
-Before writing plotting or diagram code, lock these five items:
+Before writing plotting or diagram code, lock these six items:
 
-1. **Match diagram topology to paper/claim role** (never default to a generic "left-input -> center-model -> right-output" three-box pipeline unless dataflow is the actual contribution):
-   - *Method / Architecture*: pipeline highlighting **only the delta** in accent color; keep frozen/reused stages muted gray (split training-only vs inference-time zones when they differ).
+1. **Anchor on real top-venue skeletons for Figure 1 / Teaser (mandatory):** Before drawing any new Figure 1, Front-Door Teaser, or Method Overview, run `scripts/query_topconf.py --contact-sheet` (inside `paper-illustrator`) to anchor on real CVPR/ICML/NeurIPS figure layouts instead of inventing infographic dashboards.
+2. **CV / 3D / Video Teaser real-asset rule (`>= 55%` visual evidence):** For vision, 3D, depth, or video papers, Figure 1 / Teaser must dedicate **`>= 55%` of canvas area** to real input RGB photographs paired with real model outputs (depth, feature cosine, error, or 3D renders on perceptual `viridis`/`magma`/`RdBu_r` colormaps, **never** rainbow `turbo`/`jet`). **Never** fill a CV teaser with text-list KPI progress bars.
+3. **Match diagram topology to claim role** (no reflex 3-box `Input -> Model -> Output` pipelines):
+   - *Method / Architecture*: pipeline highlighting **only the delta** in accent fill; keep frozen/reused stages muted gray.
    - *Mechanism / Probing*: **side-by-side intervention contrast** or **macro-to-micro zoom-in** on the routed circuit.
-   - *Benchmark / Data Pipeline*: **controlled evaluation protocol**, **stage-by-stage data funnel** (with concrete volume counts), or **task/failure matrix**.
-   - *Scaling / Empirical Law*: **annotated trend/regime panel** with direct curve labels and operating-zone shading.
-   - *Embodied / RL / Iterative*: **explicit closed-loop cycle** where the feedback arrow visually closes back to sensing/state.
-2. **Lock Figure 1 semantic palette first:** Settle 2-3 color-blind-safe role colors on Figure 1 and derive every downstream diagram, plot, and table highlight from that fixed role mapping so recurring entities never swap colors across the paper.
-3. **Enforce hard capacity budgets (anti-clutter):**
-   - Single-column (`234-252 pt`): `<= 5-7` primary blocks, `<= 6-10` arrows, `<= 85` words (`<= 15` words/box).
-   - Double-column (`396-515 pt`): `<= 8-12` primary blocks, `<= 12-18` arrows, `<= 145` words (`<= 15` words/box).
-   - Demote secondary stages into faint background zones or move exhaustive sub-pipelines to the Appendix.
-4. **Translate internal identifiers into reader language:** Map every code/JSON slug (`tap_2`, `rn3_out`, `no_swap`, `exp5_v2`) to manuscript-matching academic terms and math symbols (`$F_3$`, `RefineNet-3`, `No-swap`). Never print `snake_case` slugs or `.json`/`.pt` filenames on axes or boxes.
-5. **Require concrete mechanism details:** If given only an abstract for a method/mechanism diagram, inspect the method section/code or ask for module connections instead of inventing placeholder boxes.
+   - *Benchmark / Data Pipeline*: **controlled evaluation protocol**, **stage-by-stage data funnel** (with counts), or **task/failure matrix**.
+4. **Lock Figure 1 semantic palette first:** Settle 2-3 color-blind-safe role colors for **data marks and active module fills only**; derive every downstream figure and table from that fixed mapping.
+5. **Enforce hard capacity budgets:** Single-column (`234-252 pt`): `<= 5-7` blocks, `<= 6-10` arrows, `<= 85` words (`<= 15` words/box). Double-column (`396-515 pt`): `<= 8-12` blocks, `<= 12-18` arrows, `<= 145` words (`<= 15` words/box).
+6. **Translate code identifiers & require mechanism details:** Map `snake_case` slugs (`tap_2`, `no_swap`) to manuscript notation (`$F_3$`, `No-swap`), and inspect method equations/code before drawing connections.
 
-## Core Print Invariants
+## Core Print & Anti-Slop Invariants
 
-1. **Typography (Arial / Helvetica default):** Use **Arial** (fallback **Helvetica**, then **DejaVu Sans**) across all plots and diagrams (`Lexend` or `Roboto Serif` only on explicit paper-wide override). Enforce **one typeface** across all figures; pair Arial with sans-serif math (`stixsans` in Matplotlib, `newtxsf` in `pdflatex` TikZ) and never alter Matplotlib's natural `SHRINK_FACTOR` (`0.70`).
-2. **True column width (`1.0x` print scale):** Size canvases directly to the venue slot (`icml`: `234 / 486 pt`; `cvpr`/`iccv`: `234 / 495 pt`; `neurips`/`iclr`: `396 pt`; `ieee`: `252 / 515.5 pt`). Keep primary labels/ticks at `6.5-8.5 pt` (short optical sub/superscripts `>= 4.5 pt` adjacent to `>= 6.5 pt` base glyphs).
-3. **Vector PDF + embedded outlines:** Export cropped `.pdf` (`pdf.fonttype = 42` in Matplotlib; standalone TikZ via `scripts/tikz_preflight.py`; `typst compile` via `scripts/typst_preflight.py`; headless Chrome via `scripts/printpage.py`) with zero Type 3 fonts. Never embed raw `.svg` directly in LaTeX (breaks arXiv/venue `--no-shell-escape` builds).
-4. **Scientific honesty:** Load quantitative plots and tables directly from verified result files (`JSON`/`CSV`) and cross-check decimals via `figcheck.py --data`. Render explicit `DRAFT` placeholders when results do not exist yet.
-5. **Visual restraint:** Pure black (`#000000` or `#132737`) primary text, thin borders (`0.75-1.0 pt`), sharp arrows, and zero webpage/AI-slop chrome (no ALL-CAPS gray kickers, middle-dot `·` headers, sentence-long `(a)` titles, drop shadows, glossy pills, cartoon icons, or baked-in `Figure 1:` captions).
+1. **Pure-black-ink discipline (`ERROR ink` in `figcheck.py`):** Reserve chromatic accents strictly for **data bars, curves, markers, and at most 1-2 active module fills**. Keep **`>= 95%` of all text labels, equations, group names, arrows, brackets, and axes pure black (`#000000` / `#111827`)** or neutral gray (`#475569`), with white `#FFFFFF` allowed only inside dark filled blocks. Multi-colored blue/orange/green text labels are rejected by `figcheck.py`.
+2. **Zero web/Notion UI chrome (`ERROR slop` in `figcheck.py`):** **Never** draw `border-left` colored vertical callout stripes next to text, colored sidebar group brackets `[`, closed gray dashboard cards, axis-free web progress-bar gauges, middle-dot (`·`) headers, drop shadows, cartoon icons, or baked-in `Figure 1:` captions. Use **only** positive academic primitives: `0.7 pt` black-bordered white nodes (or unboxed black text) and plain black row-group labels with subtle `0.5 pt` neutral horizontal dividers.
+3. **Typography & `1.0x` column width:** Use **Arial / Helvetica** paired with sans-serif math (`stixsans` in Matplotlib, `newtxsf` in `pdflatex` TikZ) at exact venue width (`icml`: `234 / 486 pt`; `cvpr`/`iccv`: `234 / 495 pt`; `neurips`/`iclr`: `396 pt`), `>= 6.5 pt` base labels (`>= 4.5 pt` natural `0.70` optical scripts), and zero Type 3 fonts or raw `.svg` LaTeX embeds.
+4. **Scientific honesty:** Load all numbers programmatically from verified `JSON`/`CSV` files (never hardcode empirical literals) and verify printed decimals via `figcheck.py --data`.
 
 ## Route Selection (Progressive Disclosure)
 
@@ -45,20 +41,20 @@ Read **only** the reference matching your figure type:
 | :--- | :--- | :--- | :--- |
 | Data plots (lines, bars, ablations, forest CIs, heatmaps, scatter) | **Route A: Matplotlib** (never hand-draw neural flowcharts with Matplotlib `Rectangle`) | [references/matplotlib-plots.md](references/matplotlib-plots.md) | `scripts/paperfig.py`, `scripts/figcheck.py`, `scripts/palette_audit.py` |
 | Architecture pipelines, causal/routing graphs, math-heavy schematics | **Route B: Standalone LaTeX TikZ or Typst (`CeTZ`/`Fletcher`)** (HTML/SVG fallback for math-free boards) | [references/vector-diagrams.md](references/vector-diagrams.md) | `scripts/tikz_preflight.py`, `scripts/typst_preflight.py`, `scripts/printpage.py`, `scripts/figcheck.py` |
-| 3D scenes, camera frustums, XR/depth teasers, conceptual Figure 1 | **Route C: Hybrid Banana + Vector Overlay** | [references/hybrid-banana.md](references/hybrid-banana.md) | `image-generator`, `scripts/prep_inset.py`, `scripts/typst_preflight.py`, `scripts/tikz_preflight.py` |
+| 3D scenes, camera frustums, XR/depth teasers, conceptual Figure 1 | **Route C: Hybrid Banana + Real Visual Plates + Vector Overlay** | [references/hybrid-banana.md](references/hybrid-banana.md) | `image-generator`, `scripts/prep_inset.py`, `scripts/tikz_preflight.py`, `scripts/typst_preflight.py` |
 | Results tables, ablation tables, CV qualitative & ROI error grids | **Route D: Tables & Grids** | [references/tables-and-grids.md](references/tables-and-grids.md) | `\tablestyle`/`\shline`, `scripts/onpage.py` |
 
 ## Mandatory Quality Gate Loop
 
 1. **Palette Audit:** `python3 -B <skill-dir>/scripts/palette_audit.py --color "#0072B2" --color "#D55E00"`.
-2. **Render Vector PDF + High-DPI PNG** using `paperfig.py`, `tikz_preflight.py`, `typst_preflight.py`, or `printpage.py`.
-3. **Deterministic Print & Provenance Audit (`figcheck.py`):**
+2. **Render Vector PDF + High-DPI PNG** via `paperfig.py`, `tikz_preflight.py`, `typst_preflight.py`, or `printpage.py`.
+3. **Deterministic Print, Ink & Anti-Slop Audit (`figcheck.py`):**
    ```bash
    uv run --no-project --with pymupdf python <skill-dir>/scripts/figcheck.py fig.pdf --venue icml-double --floor 6.5 --data results.json
    ```
-   Fix every `ERROR` (slot width, overflow, unembedded/Type 3 fonts, `< 6.5 pt` labels, collisions, clipping) and resolve `WARN` items (serif-math clashes, `snake_case` jargon, word/bold overload, tilted text, dead canvas margins, thin/heavy strokes, line-through-text, unmatched decimals).
-4. **Visual Critic Loop:** Inspect the rendered `.png` in three focused passes (`Components -> Arrows -> Text`) against [references/critic-checklist.md](references/critic-checklist.md) (inside `paper-illustrator` when main session exceeds `150k` tokens).
+   Fix every `ERROR` (`page`, `fonts`, `ink`, `slop`, `type`, `collisions`) and resolve all `WARN` items (`jargon`, `density`, `canvas`, `strokes`, `provenance`).
+4. **3-Pass Visual Critic Loop:** Inspect the rendered `.png` (`Components -> Arrows -> Text`) against [references/critic-checklist.md](references/critic-checklist.md) inside `paper-illustrator`.
 
 ## Deliverables Contract
 
-Keep editable source beside rendered outputs and report: (1) `.pdf` + `.png`, (2) source (`.tex`/`.typ`/`.py`/`.html`), and (3) compact QC metrics (`width x height pt`, canvas utilization, word count, embedded fonts, `figcheck.py` errors/warnings, palette check).
+Keep editable source beside rendered outputs and report: (1) `.pdf` + `.png`, (2) source (`.tex`/`.typ`/`.py`/`.html`), and (3) compact QC metrics (`width x height pt`, canvas utilization, word count, chromatic text lines, embedded fonts, `figcheck.py` `0 error / 0 warning`).

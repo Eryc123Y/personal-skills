@@ -23,11 +23,14 @@ Use native vector diagram engines for architecture pipelines, causal/routing gra
    - *Tensor & architecture flow*: crisp straight or orthogonal/elbow arrows (`0.75-0.9 pt`, sharp `Latex` or `Stealth` head).
    - *Feedback / iterative / RL loops*: smooth curved return arc visually closing the loop.
    - *Line style*: solid black/slate = primary forward/inference path; dashed = frozen reference, auxiliary loss, gradient, or training-only path.
-3. **Highlight only the delta:** Keep frozen/reused backbone and readout blocks muted light gray (`#F1F5F9` fill, `#64748B` `0.7 pt` border); apply saturated semantic accents (`#0072B2`, `#D55E00`, `#009E73`) strictly to the causal intervention or novel module.
-4. **Hard text & density discipline:** Regular-weight Arial/Helvetica inside nodes (bold at most `(a)` headers or 1-2 focal terms), `<= 15` words per box (never paste full prose sentences into boxes), and pale background stage zones (`10-15%` tint) instead of heavy outer container frames (`<= 1.0 pt` border max).
+3. **Highlight only the delta (fills, never rainbow text):** Keep frozen/reused backbone and readout blocks muted light gray (`#F1F5F9` fill, `#64748B` `0.7 pt` border) with pure black text; apply saturated semantic accents (`#0072B2`, `#D55E00`, `#009E73`) strictly to the active module fill/border or causal swap arrow, keeping readout equations and labels pure black (`#000000` / `#111827`).
+4. **Positive node & endpoint discipline (zero `border-left` stripes):** Every readout or endpoint in a diagram must be either **(a)** a clean `0.7 pt` black-bordered white rectangle containing pure black text/math, or **(b)** a sharp black arrow pointing directly to unboxed pure black text/math. **Never** place a colored vertical `border-left` callout stripe beside text. Regular-weight Arial/Helvetica inside nodes, `<= 15` words/box.
 
-## 3. Anti-AI-Slop Red Lines (`PaperDraw` + `PaperVizAgent`)
+## 3. Anti-AI-Slop Red Lines (`figcheck.py` Hard `ERROR`s + `PaperDraw` + `PaperVizAgent`)
 
+- **NO `border-left` colored vertical callout bars** (Notion/Markdown quote stripes) and **NO colored sidebar brackets `[`** (`figcheck.py` `ERROR slop`).
+- **NO multi-colored blue/orange/green text labels or colored equations** (`figcheck.py` `ERROR ink`); keep text pure black (`#000000`) or neutral gray (`#475569`).
+- **NO un-axised web progress-bar gauges** (gray track `#EDF2F7` + partial color bar without axis ticks); either draw a real open-axis plot with ticks or show real visual output plates.
 - NO nested rounded gray dashboard cards (`#F8FAFC` card-inside-card web admin look).
 - NO ALL-CAPS letter-spaced gray kickers, middle-dot separators (`·`), bold-italic headings, or sentence-long panel titles (`(a) Short 2-5 word noun phrase` only).
 - NO decorative placeholder gray bars, drop shadows, conspicuous fill gradients, glossy pills, or cliché icons (robots, gears, magnifying glasses).

@@ -833,6 +833,45 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                 self.assertIn(("WARN", "provenance"), bad_groups)
                 self.assertIn(("WARN", "coverage"), bad_groups)
 
+                # 5. Anti-UI-slop hard ERRORs: border-left colored callout bars, chromatic brackets, and colored text abuse
+                slop_tik = tdir / "slop_ui.tex"
+                slop_tik.write_text(
+                    "\\documentclass[tikz,border=0pt]{standalone}\n"
+                    "\\usepackage[T1]{fontenc}\n"
+                    "\\usepackage[scaled=0.92]{helvet}\n"
+                    "\\renewcommand{\\familydefault}{\\sfdefault}\n"
+                    "\\definecolor{cB}{HTML}{0072B2}\n"
+                    "\\definecolor{cO}{HTML}{D55E00}\n"
+                    "\\definecolor{cG}{HTML}{009E73}\n"
+                    "\\begin{document}\n"
+                    "\\begin{tikzpicture}[x=1bp,y=1bp]\n"
+                    "  \\useasboundingbox (0,0) rectangle (234bp,110bp);\n"
+                    "  \\draw[draw=cB, line width=1.9pt] (10,72) -- (10,96);\n"
+                    "  \\node[anchor=west, text=cB, font=\\sffamily\\fontsize{8}{9}\\selectfont] at (14,88) {Blue callout title};\n"
+                    "  \\node[anchor=west, text=cG, font=\\sffamily\\fontsize{7.5}{9}\\selectfont] at (14,76) {Green sublabel};\n"
+                    "  \\draw[draw=cO, line width=0.9pt] (12,56) -- (9,56) -- (9,32) -- (12,32);\n"
+                    "  \\node[anchor=west, text=cO, font=\\sffamily\\fontsize{8}{9}\\selectfont] at (15,48) {Orange group};\n"
+                    "  \\node[anchor=west, text=cB, font=\\sffamily\\fontsize{7.5}{9}\\selectfont] at (15,36) {Fourth colored line};\n"
+                    "\\end{tikzpicture}\n"
+                    "\\end{document}\n",
+                    encoding="utf-8",
+                )
+                p_slop = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf",
+                        "python", "-B", str(tikz_preflight_script), str(slop_tik),
+                        "--venue", "icml-single", "--json",
+                    ],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(p_slop.returncode, 1, p_slop.stderr or p_slop.stdout)
+                meta_slop = json.loads(p_slop.stdout)
+                slop_groups = {(f["level"], f["group"]) for f in meta_slop["findings"]}
+                self.assertIn(("ERROR", "ink"), slop_groups, meta_slop["findings"])
+                self.assertIn(("ERROR", "slop"), slop_groups, meta_slop["findings"])
+                self.assertGreaterEqual(meta_slop["callout_stripes"], 1)
+                self.assertGreaterEqual(meta_slop["chromatic_brackets"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -9,6 +9,8 @@ identically.
 Checks:
   page        matches target slot width (--width or --venue), single page only
   fonts       every face embedded; flags Type 3 glyph programs and serif/sans clashes
+  ink         enforces pure-black/neutral label discipline; errors on multi-color text abuse
+  slop        errors on web/Notion border-left callout stripes and chromatic sidebar brackets
   type        enforces --floor (default 6.5 pt) while allowing adjacent optical
               sub/superscripts down to --script-floor (4.5 pt); flags tilted text
               and global bold overuse
@@ -146,6 +148,22 @@ def _is_bold_span(sp: dict[str, Any]) -> bool:
     return bool(flags & 16) or ("bold" in font_name) or font_name.endswith(("-bol", "bx"))
 
 
+def _is_chromatic_span_color(color_int: int) -> bool:
+    """Return True if a 24-bit RGB text color is noticeably chromatic (non-black/gray/white)."""
+    r = (color_int >> 16) & 255
+    g = (color_int >> 8) & 255
+    b = color_int & 255
+    return (max(r, g, b) - min(r, g, b)) > 40
+
+
+def _is_chromatic_stroke(rgb: Any) -> bool:
+    """Return True if a PyMuPDF stroke tuple (r, g, b) in [0, 1] is chromatic."""
+    if not isinstance(rgb, (tuple, list)) or len(rgb) != 3:
+        return False
+    vals = [float(c) for c in rgb]
+    return (max(vals) - min(vals)) > 0.15
+
+
 def _is_optical_script(
     sp: dict[str, Any],
     all_spans: list[dict[str, Any]],
@@ -276,6 +294,7 @@ def check(
     script_floor: float = DEFAULT_SCRIPT_FLOOR,
     max_words: int | None = None,
     allow_tex_math: bool = False,
+    allow_chromatic_text: bool = False,
     expect_terms: list[str] | None = None,
     data_files: list[pathlib.Path] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[tuple[str, str, str]]]:
@@ -341,10 +360,15 @@ def check(
         optical_scripts = 0
         base_spans: list[dict[str, Any]] = []
         tilted_samples: list[str] = []
+        chromatic_lines: dict[tuple[int, int], str] = {}
         for sp in spans:
             dx, dy = sp["dir"]
             if 0.10 < abs(dx) < 0.98 and 0.10 < abs(dy) < 0.98:
                 tilted_samples.append(sp["text"].strip()[:24])
+            if _is_chromatic_span_color(int(sp.get("color", 0))):
+                lkey = sp["line"]
+                if lkey not in chromatic_lines:
+                    chromatic_lines[lkey] = sp["text"].strip()[:24]
             if sp["size"] < floor - 0.05:
                 if _is_optical_script(sp, spans, floor=floor, script_floor=script_floor):
                     optical_scripts += 1
@@ -352,6 +376,14 @@ def check(
                 found.add(("ERROR", "type", f"{sp['size']:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
             else:
                 base_spans.append(sp)
+
+        if not allow_chromatic_text and len(chromatic_lines) > 3:
+            sample_txt = ", ".join(list(chromatic_lines.values())[:4])
+            found.add((
+                "ERROR",
+                "ink",
+                f"colored text abuse ({len(chromatic_lines)} chromatic text lines: {sample_txt}); keep labels/math pure black (#000000) or neutral gray",
+            ))
 
         if tilted_samples:
             found.add((
@@ -428,6 +460,9 @@ def check(
                     content_rects.append(ir)
 
         heavy_box_max = 0.0
+        callout_stripes = 0
+        chromatic_brackets = 0
+        span_rects = [pymupdf.Rect(sp["bbox"]) for sp in spans]
         for d in page.get_drawings():
             r = d["rect"]
             is_bg = (
@@ -442,9 +477,36 @@ def check(
             if d.get("color") is not None and d.get("width"):
                 sw = round(float(d["width"]), 2)
                 widths[sw] += 1
-                segs += [(it[1], it[2]) for it in d["items"] if it[0] == "l"]
-                if any(it[0] == "re" for it in d["items"]) and r.width > 18 and r.height > 10:
+                items = d["items"]
+                segs += [(it[1], it[2]) for it in items if it[0] == "l"]
+                if any(it[0] == "re" for it in items) and r.width > 18 and r.height > 10:
                     heavy_box_max = max(heavy_box_max, sw)
+                if d.get("fill") is None and _is_chromatic_stroke(d.get("color")):
+                    op_codes = [it[0] for it in items]
+                    # 1. Web/Notion border-left callout vertical stripe adjacent to left-aligned text
+                    if op_codes == ["l"] and sw >= 1.35 and r.width <= 0.7 and 6.0 <= r.height <= 60.0:
+                        if any(
+                            0.5 <= (sr.x0 - r.x1) <= 10.0
+                            and min(sr.y1, r.y1) - max(sr.y0, r.y0) >= -2.0
+                            for sr in span_rects
+                        ):
+                            callout_stripes += 1
+                    # 2. Chromatic 3-segment sidebar U-bracket ('[' or ']')
+                    if op_codes == ["l", "l", "l"] and not d.get("closePath") and 1.2 <= r.width <= 9.0 and r.height >= 9.0:
+                        chromatic_brackets += 1
+
+        if callout_stripes:
+            found.add((
+                "ERROR",
+                "slop",
+                f"{callout_stripes} web-style border-left colored callout stripe(s) detected; use 0.7 pt black boxes or plain black text",
+            ))
+        if chromatic_brackets:
+            found.add((
+                "ERROR",
+                "slop",
+                f"{chromatic_brackets} colored sidebar bracket(s) detected; use plain black category labels and subtle neutral dividers",
+            ))
 
         canvas_util = 1.0
         if content_rects and W > 0 and H > 0:
@@ -519,6 +581,9 @@ def check(
         "type3_count": type3,
         "font_sizes_pt": {str(k): v for k, v in sorted(sizes.items())},
         "optical_script_count": optical_scripts,
+        "chromatic_text_lines": len(chromatic_lines),
+        "callout_stripes": callout_stripes,
+        "chromatic_brackets": chromatic_brackets,
         "word_count": word_count,
         "jargon_hits": jargon_hits,
         "missing_terms": missing_terms,
@@ -561,6 +626,11 @@ def main() -> int:
         help="Allow Computer Modern TeX math alongside sans-serif node labels",
     )
     ap.add_argument(
+        "--allow-chromatic-text",
+        action="store_true",
+        help="Opt out of the <=3 chromatic-text-line pure-black-ink check",
+    )
+    ap.add_argument(
         "--expect-terms",
         type=str,
         default="",
@@ -587,6 +657,7 @@ def main() -> int:
         script_floor=args.script_floor,
         max_words=args.max_words,
         allow_tex_math=args.allow_tex_math,
+        allow_chromatic_text=args.allow_chromatic_text,
         expect_terms=terms,
         data_files=args.data or None,
     )
