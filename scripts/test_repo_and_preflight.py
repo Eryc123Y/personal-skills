@@ -727,6 +727,46 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             self.assertIn("tap_2", meta_jarg["jargon_hits"])
             self.assertTrue((figcheck_script).is_file())
 
+            # 3. Regression: STIXGeneral serif math mixed with Arial MUST trigger WARN fonts,
+            #    while paperfig.apply_publication_style() (Arial + stixsans) passes with 0 warnings.
+            p_stix = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "matplotlib", "--with", "numpy", "--with", "pymupdf",
+                    "python", "-B", "-c",
+                    (
+                        "import json, sys, pathlib, matplotlib as mpl, matplotlib.pyplot as plt\n"
+                        f"sys.path.insert(0, {str(REPO_ROOT / 'academic-figures' / 'scripts')!r})\n"
+                        "import figcheck, paperfig as pf\n"
+                        f"td = pathlib.Path({str(tdir)!r})\n"
+                        "mpl.rcParams.update({'font.family': 'sans-serif', 'font.sans-serif': ['Arial', 'DejaVu Sans'], "
+                        "'mathtext.fontset': 'stix', 'pdf.fonttype': 42})\n"
+                        "fig, ax = plt.subplots(figsize=(3.25, 1.2))\n"
+                        "ax.text(0.1, 0.5, r'Arial label $F_3$ and $\\eta_{\\mathrm{bg}}$', fontsize=8)\n"
+                        "ax.axis('off')\n"
+                        "bad_pdf = td / 'stix_clash.pdf'\n"
+                        "fig.savefig(bad_pdf)\n"
+                        "plt.close(fig)\n"
+                        "meta_bad, _, _ = figcheck.check(bad_pdf, width=234.0)\n"
+                        "pf.apply_publication_style()\n"
+                        "fig2, ax2 = plt.subplots(figsize=(3.25, 1.2))\n"
+                        "ax2.text(0.1, 0.5, r'Arial label $F_3$ and $\\eta_{\\mathrm{bg}}$', fontsize=8)\n"
+                        "ax2.axis('off')\n"
+                        "ok_pdf = td / 'stixsans_clean.pdf'\n"
+                        "fig2.savefig(ok_pdf)\n"
+                        "plt.close(fig2)\n"
+                        "meta_ok, _, _ = figcheck.check(ok_pdf, width=234.0)\n"
+                        "print(json.dumps({'bad_warnings': meta_bad['warnings'], 'bad_findings': meta_bad['findings'], "
+                        "'ok_warnings': meta_ok['warnings']}))\n"
+                    ),
+                ],
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(p_stix.returncode, 0, p_stix.stderr or p_stix.stdout)
+            rep_stix = json.loads(p_stix.stdout.strip().splitlines()[-1])
+            self.assertGreaterEqual(rep_stix["bad_warnings"], 1, rep_stix)
+            self.assertTrue(any("STIXSerif" in f["message"] for f in rep_stix["bad_findings"]), rep_stix)
+            self.assertEqual(rep_stix["ok_warnings"], 0, rep_stix)
+
 
 if __name__ == "__main__":
     unittest.main()

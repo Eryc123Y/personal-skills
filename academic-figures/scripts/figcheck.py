@@ -65,7 +65,7 @@ FILE_JARGON_RE = re.compile(
     r"\b[\w.-]+\.(?:json|jsonl|csv|tsv|pt|pth|ckpt|safetensors|npy|npz|pkl|py|sh|yaml|yml)\b",
     re.IGNORECASE,
 )
-SERIF_FAMILIES = frozenset({"ComputerModern", "TimesNewRoman", "Times", "LibertinusSerif", "NewCM10", "DejaVuSerif", "NotoSerif"})
+SERIF_FAMILIES = frozenset({"ComputerModern", "STIXSerif", "TimesNewRoman", "Times", "LibertinusSerif", "NewCM10", "DejaVuSerif", "NotoSerif"})
 SANS_FAMILIES = frozenset({"Arial/Helvetica", "DejaVuSans", "NotoSans", "Lexend", "Inter", "Roboto"})
 
 
@@ -75,6 +75,8 @@ def _classify_font_family(base_name: str) -> str:
     if not clean:
         return "Unknown"
     low = clean.lower()
+    if low.startswith(("stixgeneral", "stixtwo")) and "sans" not in low:
+        return "STIXSerif"
     if low.startswith(("stix", "newcmmath", "cambriamath", "latinmodernmath")):
         return "<math-companion>"
     if re.match(r"^cm(?:r|mi|sy|ex|bx|ti)\d*$", low):
@@ -187,11 +189,12 @@ def check(
             found.add(("ERROR", "fonts", f"{type3} Type 3 glyph program(s) detected"))
         has_serif = bool(text_families & SERIF_FAMILIES)
         has_sans = bool(text_families & SANS_FAMILIES)
-        if "ComputerModern" in text_families and has_sans:
+        serif_math = sorted(text_families & {"ComputerModern", "STIXSerif"})
+        if serif_math and has_sans:
             found.add((
                 "WARN",
                 "fonts",
-                "serif ComputerModern math mixed with sans-serif text (set mathtext.fallback='stixsans')",
+                f"serif {'/'.join(serif_math)} math mixed with sans-serif text (use paperfig.apply_publication_style() / mathtext.fallback='stixsans')",
             ))
         elif (has_serif and has_sans) or len(text_families) >= 3:
             fam_list = ", ".join(sorted(text_families))
