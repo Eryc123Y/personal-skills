@@ -7,6 +7,7 @@ After `figcheck.py` passes cleanly, inspect the high-DPI `.png` in **three separ
 1. **Scientific Fidelity & Toy-Example Vetos:**
    - Any reversed causal arrow, missing conditioning link, or module contradicting the method text/caption.
    - **Unvalidated toy examples:** any illustrative heatmap, depth order, matrix dimension, or sign inside a schematic inset that is mathematically wrong or flipped relative to the claim (*simpler is fine; wrong is fatal*).
+   - **Metric-visual normalization mismatch or indistinguishable fixed-view tiles:** plotting raw uncalibrated maps alongside a scale/shift-invariant metric, choosing a weak anchor where compared states look identical to the naked eye, omitting $\Delta$ shift maps on fixed-view 2D interventions, or picking a diverging-colormap (`RdBu_r`) example where opposing regimes share the same color polarity.
    - **Fabricated statistical indicators:** any error bar, shaded CI band, significance star, or curve value not backed by the verified `--data` JSON/CSV source.
 2. **Conciseness & LaTeX Bounding-Box Vetos:**
    - **Box-ified prose (`> 15` words/box):** full sentences or raw multi-line equation dumps pasted inside diagram boxes instead of concise operator concepts.
