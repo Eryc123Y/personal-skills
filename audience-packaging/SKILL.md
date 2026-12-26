@@ -55,7 +55,16 @@ Before locking the packaging and outline:
 - **Small-viewport legibility check**: Verify that the cover focal element and primary text remain readable when scaled down to feed-list size (specified in the platform card). Limit cover text to one short focal phrase and at most one secondary stamp.
 - **Opening window check**: Confirm the first frame and opening seconds immediately visually prove the title's promise with zero greetings, zero channel intros, and zero meta-explanations.
 - **Retention beat check (video >= 3 min)**: Inspect the beat sheet for cognitive or visual resets roughly every 60 to 90 seconds (new visual state, concrete worked example, contrast shift, or escalation). Flag any flat stretch where narration explains without visual progression.
-- **Copy hygiene**: Zero em-dashes (`U+2014`, single or doubled) anywhere in titles, cover text, hooks, or captions. Never leak local filenames, internal episode IDs, or private workflow jargon into audience-facing text. Before exporting or publishing covers, cards, or captions, run `python3 <skill-dir>/scripts/visual_asset_qc.py` (`--image <cover_or_card> --kind <surface>` and/or `--copy <caption.md> --platform <rednote|bilibili|youtube> --strict`) to verify `10px` border safety, `168px` contrast, badge safe zones, and platform character budgets in one pass.
+- **Copy hygiene & mandatory QC gate**: Zero em-dashes (`U+2014`, single or doubled) anywhere in titles, cover text, hooks, or captions. Never leak local paths or internal workflow artifacts into audience-facing text. Before returning **any complete platform title + body/description draft** to the user (not only at final export or publish), save it to a scratch `.md` file and run `python3 <skill-dir>/scripts/visual_asset_qc.py --copy <draft.md> --platform <rednote|bilibili|youtube> [--cover-text "..."] [--numerics-golden] --strict` until it passes with zero errors. Before exporting or publishing covers or cards, also run `python3 <skill-dir>/scripts/visual_asset_qc.py --image <cover_or_card> --kind <surface> --strict` to verify `10px` border safety, `168px` contrast, and badge safe zones.
+
+### Platform Hard-Constraint Quick Reference
+
+| Scope / Platform | Hard Constraints (enforced by `scripts/visual_asset_qc.py --strict`) |
+| :--- | :--- |
+| **All platforms** | Zero `U+2014` em-dashes (single or doubled); zero leaked local paths or internal filenames (`/Users/`, `file:///`, `v1_backup`, `slide_times.json`, `PROVENANCE.json`, `releases.csv`, raw `.mp4`/`.srt`/`.wav`/`.m4a`); zero verbatim title-cover echo (`similarity <= 0.72`, cover phrase not a substring of title). |
+| **Rednote (`rednote`)** | Title `<= 20.0` weighted chars (CJK = `1`, ASCII = `0.5`); body + hashtags `<= 900` UTF-16 code units; `3` to `6` hashtags at the end. |
+| **YouTube (`youtube`)** | Title `<= 70` chars (`<= 60` recommended to avoid feed truncation); **zero `<` or `>` angle brackets anywhere in description** (rejected by YouTube Studio; write inequalities in words or `≤` / `≥`). |
+| **Bilibili (`bilibili`)** | Title `<= 80` chars, core algorithm/topic name up front, series marker in tail parentheses; **Numerics series (`--numerics-golden`)**: never end with `?`/`？` or start with `为什么`/`为何`/`怎么`/`如何`, lead with `一次讲清 [核心算法名]：[量化对比]`. |
 
 ## 5. Standard Output Shape
 

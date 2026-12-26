@@ -6,7 +6,8 @@ Maximize **Views and Watch Time** (`CTR × Average View Duration × Addressable 
 ## Packaging Constraints
 - **Long-form thumbnail**: `1280×720` (16:9). Keep bottom-right corner clear of critical labels (covered by the duration badge).
 - **Small-viewport test**: Must remain unmistakably legible at `168px` width (mobile feed preview).
-- **Title**: Prefer concise, punchy phrasing (typically 40 to 65 characters so mobile feeds do not truncate the core twist). Avoid textbook chapter numbering in the main hook.
+- **Title**: Hard cap `<= 70` characters (prefer concise, punchy phrasing in `40` to `60` characters so mobile feeds do not truncate the core twist). Avoid textbook chapter numbering in the main hook.
+- **Description**: Strictly zero `<` or `>` angle brackets anywhere in the description (YouTube Studio rejects saving descriptions containing angle brackets; rewrite inequalities such as `error < 1e-6` using words or `≤` / `≥`).
 - **A/B testing**: Always deliver 1 primary thumbnail concept and 1 clearly distinct challenger concept (different visual metaphor or contrast) so YouTube Test & Compare can run cleanly.
 - **Vertical Shorts (`9:16`)**: Frame 0 must already show the focal graphic or motion with zero black fade-in; deliver the tension inside the first 2 to 3 seconds; keep top/bottom/right UI overlays clear.
 
