@@ -297,13 +297,20 @@ def check(
     allow_chromatic_text: bool = False,
     expect_terms: list[str] | None = None,
     data_files: list[pathlib.Path] | None = None,
+    scale: float = 1.0,
 ) -> tuple[dict[str, Any], list[str], list[tuple[str, str, str]]]:
     """Audit a PDF figure and return structured metadata, fact lines, and findings."""
+    if scale <= 0:
+        raise ValueError(f"scale must be > 0, got {scale}")
+    eff_floor = floor / scale
+    eff_script_floor = script_floor / scale
     with pymupdf.open(pdf) as doc:
         page = doc[0]
         W, H = float(page.rect.width), float(page.rect.height)
         page_count = len(doc)
         facts = [f"page       {W:.1f} x {H:.1f} pt, {page_count} page(s)"]
+        if abs(scale - 1.0) > 1e-6:
+            facts.append(f"scale      {scale:g}x rendered ({W * scale:.1f} pt effective width; native floor {eff_floor:.2f} pt)")
         found: set[tuple[str, str, str]] = set()
 
         if width is not None and width > 0 and abs(W - width) > width_tol:
@@ -369,11 +376,12 @@ def check(
                 lkey = sp["line"]
                 if lkey not in chromatic_lines:
                     chromatic_lines[lkey] = sp["text"].strip()[:24]
-            if sp["size"] < floor - 0.05:
-                if _is_optical_script(sp, spans, floor=floor, script_floor=script_floor):
+            if sp["size"] < eff_floor - 0.05:
+                if _is_optical_script(sp, spans, floor=eff_floor, script_floor=eff_script_floor):
                     optical_scripts += 1
                     continue
-                found.add(("ERROR", "type", f"{sp['size']:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
+                rendered_pt = sp["size"] * scale
+                found.add(("ERROR", "type", f"{rendered_pt:.1f} pt < {floor:g} pt floor: '{sp['text'].strip()[:40]}'"))
             else:
                 base_spans.append(sp)
 
@@ -643,6 +651,12 @@ def main() -> int:
         default=[],
         help="Reference JSON/CSV/TEX file(s) to proofread printed decimal/scientific values against",
     )
+    ap.add_argument(
+        "--scale",
+        type=float,
+        default=1.0,
+        help="Rendered LaTeX width scale factor (e.g. 0.92 for width=0.92\\textwidth; default 1.0)",
+    )
     ap.add_argument("--json", action="store_true", help="Output structured JSON report")
     args = ap.parse_args()
 
@@ -660,6 +674,7 @@ def main() -> int:
         allow_chromatic_text=args.allow_chromatic_text,
         expect_terms=terms,
         data_files=args.data or None,
+        scale=args.scale,
     )
     if args.json:
         print(json.dumps(meta, indent=2, ensure_ascii=False))

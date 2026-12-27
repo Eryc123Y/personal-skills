@@ -56,13 +56,21 @@ OVERFULL_HBOX_RE = re.compile(
     r"(?:\s+in paragraph at lines\s+(?P<lines>[0-9]+(?:--[0-9]+)?))?",
     re.IGNORECASE,
 )
+FLOAT_TOO_LARGE_RE = re.compile(
+    r"LaTeX Warning:\s+Float too large for page by\s+(?P<points>[0-9]+(?:\.[0-9]+)?)pt(?:\s+on input line\s+(?P<line>[0-9]+))?",
+    re.IGNORECASE,
+)
 RERUN_HINT_RE = re.compile(r"Rerun to get cross-references right|Label\(s\) may have changed")
 
 # PDF structure & anonymity patterns.
 ENDMATTER_HEADING_RE = re.compile(
     r"^\s*(?:\d+\.?\s+)?(?:references|bibliography|impact\s+statement|broader\s+impact|"
     r"acknowledg(?:e)?ments?|appendix(?:\s+[A-Z0-9].*)?|neurips\s+paper\s+checklist|"
-    r"llm\s+usage\s+statement)\s*$",
+    r"llm\s+usage\s+statement|ai\s+disclosure(?:\s+statement)?)\s*$",
+    re.IGNORECASE,
+)
+VENUE_SUBJECT_ALLOW_RE = re.compile(
+    r"^\s*Proceedings of the (?:International Conference|IEEE|CVF|European|Annual|AAAI|ACM|Conference)\b",
     re.IGNORECASE,
 )
 PDF_ACK_HEADING_RE = re.compile(
@@ -272,6 +280,21 @@ def summarize_latex_log(
                 )
             )
 
+    float_too_large: list[dict[str, Any]] = []
+    for fm in FLOAT_TOO_LARGE_RE.finditer(full_text):
+        pts = float(fm.group("points"))
+        src_ln = fm.group("line") or "unknown"
+        float_too_large.append({"points": round(pts, 2), "line": src_ln})
+        findings.append(
+            Finding(
+                "FAIL",
+                "LOG.FLOAT_TOO_LARGE",
+                None,
+                f"Float too large for page by {pts:.1f}pt (input line {src_ln}); risks overlapping footer page number.",
+                fm.group(0),
+            )
+        )
+
     summary = {
         "log_file": str(log_path),
         "first_fatal": first_fatal,
@@ -281,6 +304,8 @@ def summarize_latex_log(
         "rerun_needed": rerun_needed,
         "overfull_hbox_count": len(overfull_events),
         "overfull_hbox": overfull_events[:25],
+        "float_too_large_count": len(float_too_large),
+        "float_too_large": float_too_large[:25],
     }
     return summary, findings
 
@@ -412,6 +437,36 @@ def _span_collision_samples(page: pymupdf.Page) -> list[str]:
     return overlaps
 
 
+def _footer_overlap_samples(page: pymupdf.Page, pnum: int) -> list[str]:
+    """Detect body words, table rules, or figures colliding with the bottom page-number footer."""
+    H = float(page.rect.height)
+    words = page.get_text("words")
+    footer_boxes = [
+        pymupdf.Rect(w[0], w[1], w[2], w[3])
+        for w in words
+        if w[4].strip() == str(pnum) and w[1] >= H * 0.88
+    ]
+    if not footer_boxes:
+        return []
+    fbox = footer_boxes[0]
+    guard = pymupdf.Rect(fbox.x0 - 18.0, fbox.y0 - 2.0, fbox.x1 + 18.0, fbox.y1 + 4.0)
+    hits: list[str] = []
+    for w in words:
+        wb = pymupdf.Rect(w[0], w[1], w[2], w[3])
+        if wb == fbox or (w[4].strip() == str(pnum) and abs(wb.y0 - fbox.y0) < 0.5):
+            continue
+        if not (wb & guard).is_empty:
+            hits.append(f"text '{w[4][:20]}' overlaps page number {pnum}")
+            if len(hits) >= 3:
+                return hits
+    for d in page.get_drawings():
+        dr = d.get("rect")
+        if dr and not (dr & guard).is_empty and dr.width < page.rect.width * 0.95:
+            hits.append(f"vector rule/box ({dr.y1:.1f}pt) overlaps page number {pnum}")
+            break
+    return hits
+
+
 def audit_paper_pdf(
     pdf_path: pathlib.Path,
     *,
@@ -456,16 +511,19 @@ def audit_paper_pdf(
         if anonymous:
             for field in ("author", "subject"):
                 val = str(meta.get(field) or "").strip()
-                if val and not ANON_URL_ALLOW_RE.search(val):
-                    findings.append(
-                        Finding(
-                            "FAIL",
-                            "PDF.ANON.META",
-                            None,
-                            f"PDF metadata `{field}` is non-empty in anonymous mode: '{val[:80]}'.",
-                            val[:120],
-                        )
+                if not val or ANON_URL_ALLOW_RE.search(val):
+                    continue
+                if field == "subject" and VENUE_SUBJECT_ALLOW_RE.search(val):
+                    continue
+                findings.append(
+                    Finding(
+                        "FAIL",
+                        "PDF.ANON.META",
+                        None,
+                        f"PDF metadata `{field}` is non-empty in anonymous mode: '{val[:80]}'.",
+                        val[:120],
                     )
+                )
 
         boundary_pages = {total_pages}
         if endmatter_page is not None:
@@ -513,12 +571,18 @@ def audit_paper_pdf(
                     p_warns.append(msg)
                     findings.append(Finding("WARN", "VIS.B2_CAPTION", pnum, msg, ln.strip()[:160]))
 
-            # Span collision check
+            # Span collision & footer overlap check
             collisions = _span_collision_samples(page)
             if collisions:
                 msg = f"Text collision ({len(collisions)}x, e.g. {collisions[0]})"
                 p_warns.append(msg)
                 findings.append(Finding("WARN", "VIS.B2_OVERLAP", pnum, msg, "; ".join(collisions[:3])))
+
+            footer_hits = _footer_overlap_samples(page, pnum)
+            if footer_hits:
+                msg = f"Oversized float/body overlaps footer page number ({footer_hits[0]})."
+                p_errs.append(msg)
+                findings.append(Finding("FAIL", "VIS.FOOTER_OVERLAP", pnum, msg, "; ".join(footer_hits)))
 
             # Pixel-based visual layout check (in-memory grayscale)
             pix = page.get_pixmap(dpi=render_dpi, colorspace=pymupdf.csGRAY, alpha=False)
@@ -527,8 +591,11 @@ def audit_paper_pdf(
             ink_mask = gray.point(lambda v: 255 if v < INK_THRESHOLD else 0, mode="1")
             dark_mask = gray.point(lambda v: 255 if v < DARK_THRESHOLD else 0, mode="1")
             ink_ratio = _mask_count(ink_mask) / max(1, w * h)
-            bbox = ink_mask.getbbox()
-            trailing_ratio = ((h - bbox[3]) / h) if bbox else 1.0
+            # Exclude left review line-number gutter (x < 11.5% width) and header/footer strips when measuring body fill
+            body_crop = ink_mask.crop((int(w * 0.115), int(h * 0.08), int(w * 0.92), int(h * 0.905)))
+            body_bbox = body_crop.getbbox()
+            body_h = max(1, int(h * 0.905) - int(h * 0.08))
+            trailing_ratio = ((body_h - body_bbox[3]) / body_h) if body_bbox else 1.0
 
             margin_px = max(MARGIN_MIN_PX, int(min(w, h) * margin_ratio))
             edge_counts = {

@@ -11,7 +11,7 @@ Adapted from [zlab-princeton-internal/ai-paper-checking](https://github.com/zlab
    - Good: `Figure 4, p.6 | Search: "cross-layer routing" in caption (axis ticks < 6.5 pt)`
    - Bad: `Line 632 has a grammar issue`
 3. **Never rely on cached text or stale PDFs:** Re-read the live `.tex`, `.bib`, original figure `.pdf`/`.png`, and compiled paper PDF during each audit pass.
-4. **Preserve human-led boundary:** `research-critic` is strictly read-only. Write findings to a structured report (or return them cleanly to the main session) without silently rewriting manuscript prose.
+4. **Preserve human-led boundary & code-grounded auditing:** `research-critic` is strictly read-only. Write findings to a structured report without silently rewriting manuscript prose. Always mount the executable scorer/metrics/worker Python scripts alongside `main.tex` during Checkpoint 4 (and pair with `Codex gpt-6.3-astra` before external share/submission) so mathematical definitions, thresholds, denominators, figure scripts, and algorithm pseudocode are audited line-by-line against primary code rather than checked in prose isolation.
 
 ## Six-Phase Audit Pipeline
 
@@ -27,11 +27,12 @@ Run all three deterministic checks before spending LLM review tokens:
 1. **Source, BibTeX, Anonymity & Fact Ledger (`check_manuscript.py`):**
    ```bash
    python3 -B <academic-writing-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
-     --rules-json <work>/cfp_rules.json --fact-ledger <work>/fact_ledger.json
+     --rules-json <work>/cfp_rules.json --fact-ledger <work>/fact_ledger.json \
+     --protocol-spec <work>/protocol_spec.json --anon-bundle <anon_dir_or_zip>
    ```
-2. **Individual Vector Figure Print Audit (`figcheck.py`):** run on every included vector figure `.pdf` parsed from `\includegraphics`:
+2. **Individual Vector Figure Print Audit (`figcheck.py`):** run on every included vector figure `.pdf` parsed from `\includegraphics` (passing `--scale <factor>` whenever `\includegraphics[width=0.92\textwidth]` scales a figure below `1.0x`):
    ```bash
-   uv run --no-project --with pymupdf python -B <academic-figures-dir>/scripts/figcheck.py fig.pdf --width <slot_pt> --floor 6.5
+   uv run --no-project --with pymupdf python -B <academic-figures-dir>/scripts/figcheck.py fig.pdf --width <slot_pt> --scale <factor> --floor 6.5
    ```
 3. **Full-Paper Clean Build, Log Summary & PDF Visual/Anonymity Preflight (`latex_pdf_preflight.py`):**
    ```bash

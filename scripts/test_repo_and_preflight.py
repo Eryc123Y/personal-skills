@@ -872,6 +872,95 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                 self.assertGreaterEqual(meta_slop["callout_stripes"], 1)
                 self.assertGreaterEqual(meta_slop["chromatic_brackets"], 1)
 
+    def test_zero_factual_error_anti_recurrence_gates(self) -> None:
+        """Verify --anon-bundle, --protocol-spec, LOG.FLOAT_TOO_LARGE, VIS.FOOTER_OVERLAP, and figcheck --scale."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+            tex = tdir / "main.tex"
+            tex.write_text(
+                "\\begin{abstract}\nClean abstract.\n\\end{abstract}\n"
+                "\\section{Method}\nRatios flag $|T_k|>5$ blowups \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+            spec_json = tdir / "protocol_spec.json"
+            spec_json.write_text(
+                json.dumps(
+                    {
+                        "required_patterns": [{"pattern": r"\|T_k\|\s*\{?>\}?\s*2", "description": "|T_k|>2"}],
+                        "forbidden_patterns": [{"pattern": r"\|T_k\|\s*\{?>\}?\s*5", "description": "stale |T_k|>5"}],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            anon_dir = tdir / "anon_pkg"
+            (anon_dir / "__pycache__").mkdir(parents=True)
+            fake_home = ("/Us" + "ers/alice/repo/mod.py").encode("utf-8")
+            (anon_dir / "__pycache__" / "mod.cpython-312.pyc").write_bytes(b"\x00\x01" + fake_home)
+
+            p_chk = subprocess.run(
+                [
+                    sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT),
+                    str(tex), "--bib", str(bib),
+                    "--protocol-spec", str(spec_json),
+                    "--anon-bundle", str(anon_dir), "--json",
+                ],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_chk.returncode, 1, p_chk.stderr or p_chk.stdout)
+            rep_chk = json.loads(p_chk.stdout)
+            rules_hit = {f["rule"] for f in rep_chk["findings"]}
+            self.assertIn("PROTO.MISSING", rules_hit)
+            self.assertIn("PROTO.MISMATCH", rules_hit)
+            self.assertIn("ANON.CACHE", rules_hit)
+            self.assertIn("ANON.HOST_PATH", rules_hit)
+
+            if shutil.which("uv"):
+                fake_log = tdir / "float.log"
+                fake_log.write_text("LaTeX Warning: Float too large for page by 35.37pt on input line 512.\n", encoding="utf-8")
+                p_lp = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                        "python", "-B", "-c",
+                        (
+                            "import importlib.util, json, pathlib, sys\n"
+                            f"spec = importlib.util.spec_from_file_location('lpp', {str(LATEX_PREFLIGHT_SCRIPT)!r})\n"
+                            "lpp = importlib.util.module_from_spec(spec); sys.modules['lpp'] = lpp; spec.loader.exec_module(lpp)\n"
+                            f"lsum, lfinds = lpp.summarize_latex_log(pathlib.Path({str(fake_log)!r}))\n"
+                            "ok_sub = bool(lpp.VENUE_SUBJECT_ALLOW_RE.search('Proceedings of the International Conference on Machine Learning 2027'))\n"
+                            "print(json.dumps({'cnt': lsum['float_too_large_count'], 'rules': [f.rule for f in lfinds], 'ok_sub': ok_sub}))\n"
+                        ),
+                    ],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(p_lp.returncode, 0, p_lp.stderr or p_lp.stdout)
+                rep_lp = json.loads(p_lp.stdout.strip().splitlines()[-1])
+                self.assertEqual(rep_lp["cnt"], 1)
+                self.assertIn("LOG.FLOAT_TOO_LARGE", rep_lp["rules"])
+                self.assertTrue(rep_lp["ok_sub"])
+
+            if shutil.which("typst") and shutil.which("uv"):
+                figcheck_script = REPO_ROOT / "academic-figures" / "scripts" / "figcheck.py"
+                borderline_typ = tdir / "scale_check.typ"
+                borderline_typ.write_text(
+                    '#set page(width: 486pt, height: 80pt, margin: 8pt)\n'
+                    '#set text(font: ("Arial", "Helvetica"), size: 6.6pt)\n'
+                    'Label that shrinks below 6.5 pt when scaled by 0.92x in LaTeX\n',
+                    encoding="utf-8",
+                )
+                subprocess.run(["typst", "compile", str(borderline_typ), str(tdir / "scale_check.pdf")], check=True, timeout=30)
+                p_sc1 = subprocess.run(
+                    ["uv", "run", "--no-project", "--with", "pymupdf", "python", "-B", str(figcheck_script), str(tdir / "scale_check.pdf"), "--venue", "icml-double", "--scale", "1.0", "--json"],
+                    capture_output=True, text=True, timeout=30,
+                )
+                p_sc92 = subprocess.run(
+                    ["uv", "run", "--no-project", "--with", "pymupdf", "python", "-B", str(figcheck_script), str(tdir / "scale_check.pdf"), "--venue", "icml-double", "--scale", "0.92", "--json"],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(p_sc1.returncode, 0)
+                self.assertEqual(p_sc92.returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

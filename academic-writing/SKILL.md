@@ -54,16 +54,19 @@ When reviewing human-written text:
 3. Verify `\citet` (sentence subject/component) vs `\citep` (parenthetical) (`C.5`), abbreviation first-use definitions (`L.9`), and consistent simple present tense (`L.7`).
 4. Present edits as **minimal diff suggestions** with an exact Ctrl+F searchable quote so Eric stays in full control.
 
-### Workflow 3: Deterministic Source & Fact-Ledger Scan (`check_manuscript.py`)
-Run zero-dependency stdlib Python on the `.tex` (or `.md`) manuscript and `.bib` files before every Checkpoint 4 review or submission pass:
+### Workflow 3: Deterministic Source, Protocol-Spec & Anonymous Bundle Scan (`check_manuscript.py`)
+Run zero-dependency stdlib Python on the `.tex` (or `.md`) manuscript, `.bib` files, optional code-exported protocol spec, and any anonymous code/data directory or `.zip` archive before every collaborator share or submission pass:
 
 ```bash
 python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib
 python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
-  --rules-json /tmp/cfp_rules.json --fact-ledger /tmp/fact_ledger.json --json
+  --rules-json /tmp/cfp_rules.json --fact-ledger /tmp/fact_ledger.json \
+  --protocol-spec protocol_spec.json --anon-bundle anonymous_release/ --json
 ```
 
-Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`) alongside rule ID and line number so fixes take seconds. Pass `--anonymous` and repeatable `--require-section "<regex>"` directly when checking without `--rules-json`.
+- **Code-to-prose definition parity (`--protocol-spec`):** Never transcribe thresholds (`|T_k|>2`), inequalities (`>=` vs `>`), floors (`max(IQR, 1e-5)`), or metric denominators (`H*W` vs non-empty union; combined controls vs identity-only; anchors vs scenes) from memory. Export protocol constants from the executable scorer/metrics scripts and verify them programmatically.
+- **Symmetry, non-null & causal discipline:** Report both forward and reverse intervention directions, all advertised datasets, and outlier bounds alongside medians. Express non-significant tests (`p > 0.05`) as `"no statistically detectable difference"` with effect estimates (never `"null"` or `"unchanged"`), and use associative language (`differ`, `stratify`, `alongside`) whenever architecture and training vary jointly.
+- **Byte-level anonymous bundle audit (`--anon-bundle`):** Fails immediately if any `__pycache__`, `*.pyc`, `.DS_Store`, `.git`, or byte-level local home path leaks into an anonymous directory or `.zip`. Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`).
 
 ### Workflow 4: Live CFP Requirements Fetch & Full-Paper PDF Preflight
 Never rely on hardcoded yearly venue limits. Fetch the target year's live official CFP first, then run the isolated clean build and full-paper visual/anonymity/page-limit preflight:

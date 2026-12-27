@@ -26,6 +26,7 @@ import json
 import pathlib
 import re
 import sys
+import zipfile
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -50,7 +51,7 @@ SELF_PRAISE_RE = re.compile(
 AI_CLICHE_RE = re.compile(
     r"\b(?:delve[sd]?|delving|underscore[sd]?|underscoring|tapestry|testament|"
     r"pivotal|realm|intricate|foster(?:s|ed|ing)?|seamlessly|unlock(?:s|ed|ing)?|"
-    r"myriad|plethora|ever[- ]evolving)\b",
+    r"myriad|plethora|ever[- ]evolving|yielding)\b",
     re.IGNORECASE,
 )
 OVERCLAIM_RE = re.compile(
@@ -787,6 +788,112 @@ def _load_rules_json(path: pathlib.Path) -> tuple[bool, list[str], Finding | Non
     return anon, req_secs, warn
 
 
+HOST_PATH_BYTES_RE = re.compile(
+    rb"(?:/(?:Us" + rb"ers|home)/[A-Za-z0-9._-]+/|[A-Za-z]:\\\\Us" + rb"ers\\\\[A-Za-z0-9._-]+\\\\|git@(?:github|gitlab|bitbucket)\.)",
+)
+CACHE_NAME_SET = frozenset({"__pycache__", ".DS_Store", ".git"})
+
+
+def check_anon_bundle(bundle_path: pathlib.Path) -> list[Finding]:
+    """Audit an anonymous code/data directory or .zip archive for bytecode caches and host-path leaks."""
+    out: list[Finding] = []
+    label = bundle_path.name
+    if not bundle_path.exists():
+        out.append(Finding("FAIL", "ANON.BUNDLE", str(bundle_path), 1, label, f"Anonymous bundle path not found: {bundle_path}"))
+        return out
+
+    entries: list[tuple[str, bytes | None]] = []
+    if bundle_path.is_file() and zipfile.is_zipfile(bundle_path):
+        with zipfile.ZipFile(bundle_path, "r") as zf:
+            for zi in zf.infolist():
+                entries.append((zi.filename, None if zi.is_dir() else zf.read(zi.filename)))
+    elif bundle_path.is_dir():
+        for p in sorted(bundle_path.rglob("*")):
+            rel = p.relative_to(bundle_path).as_posix()
+            entries.append((rel, p.read_bytes() if p.is_file() else None))
+    else:
+        entries.append((bundle_path.name, bundle_path.read_bytes()))
+
+    for rel, raw in entries:
+        parts = pathlib.PurePosixPath(rel).parts
+        if any(seg in CACHE_NAME_SET for seg in parts) or rel.endswith((".pyc", ".pyo")):
+            out.append(
+                Finding(
+                    "FAIL",
+                    "ANON.CACHE",
+                    f"{label}:{rel}",
+                    1,
+                    rel,
+                    "Anonymous release bundle contains Python bytecode/VCS/OS cache artifact (can leak host paths).",
+                )
+            )
+        if raw is not None:
+            m = HOST_PATH_BYTES_RE.search(raw)
+            if m:
+                hit = m.group(0).decode("utf-8", errors="replace")
+                out.append(
+                    Finding(
+                        "FAIL",
+                        "ANON.HOST_PATH",
+                        f"{label}:{rel}",
+                        1,
+                        hit,
+                        f"Byte-level host path or SSH remote leak detected inside anonymous bundle ({hit}).",
+                    )
+                )
+    return out
+
+
+def check_protocol_spec(tex_files: list[pathlib.Path], spec_path: pathlib.Path) -> list[Finding]:
+    """Verify code-exported protocol constants/definitions against manuscript prose."""
+    out: list[Finding] = []
+    spec = json.loads(spec_path.read_text(encoding="utf-8"))
+    req_list = spec.get("required_patterns", [])
+    forbid_list = spec.get("forbidden_patterns", [])
+
+    cleaned_by_file: list[tuple[pathlib.Path, list[str], str]] = []
+    for p in tex_files:
+        raw_lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        clean_lines = [strip_tex_comment(ln) for ln in raw_lines]
+        cleaned_by_file.append((p, clean_lines, "\n".join(clean_lines)))
+
+    combined = "\n".join(full for _, _, full in cleaned_by_file)
+    for item in req_list:
+        pat = item["pattern"] if isinstance(item, dict) else str(item)
+        desc = item.get("description", pat) if isinstance(item, dict) else pat
+        if not re.search(pat, combined):
+            out.append(
+                Finding(
+                    "FAIL",
+                    "PROTO.MISSING",
+                    str(spec_path.name),
+                    1,
+                    pat,
+                    f"Required code-exported protocol invariant not found in manuscript: {desc}",
+                )
+            )
+
+    for item in forbid_list:
+        pat = item["pattern"] if isinstance(item, dict) else str(item)
+        desc = item.get("description", pat) if isinstance(item, dict) else pat
+        rx = re.compile(pat)
+        for p, clean_lines, _ in cleaned_by_file:
+            for idx, ln in enumerate(clean_lines, 1):
+                m = rx.search(ln)
+                if m:
+                    out.append(
+                        Finding(
+                            "FAIL",
+                            "PROTO.MISMATCH",
+                            p.name,
+                            idx,
+                            snippet(ln, m.start(), m.end()),
+                            f"Prose contradicts code-exported protocol spec ({desc}).",
+                        )
+                    )
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("manuscript", type=pathlib.Path, help="Main .tex or .md manuscript file")
@@ -810,6 +917,19 @@ def main(argv: list[str] | None = None) -> int:
         type=pathlib.Path,
         default=None,
         help="Optional output JSON path for cross-file quantitative fact ledger",
+    )
+    ap.add_argument(
+        "--anon-bundle",
+        action="append",
+        default=[],
+        type=pathlib.Path,
+        help="Anonymous code/data directory or .zip archive to scan for bytecode caches and byte-level host paths (repeatable)",
+    )
+    ap.add_argument(
+        "--protocol-spec",
+        type=pathlib.Path,
+        default=None,
+        help="Optional code-exported JSON protocol spec ({required_patterns, forbidden_patterns}) to verify code-to-prose definition parity",
     )
     ap.add_argument("--json", action="store_true", help="Emit JSON report")
     ap.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on warnings as well as failures")
@@ -848,6 +968,12 @@ def main(argv: list[str] | None = None) -> int:
     if not bib_paths:
         bib_paths = sorted(args.manuscript.resolve().parent.glob("*.bib"))
     findings.extend(check_bib_files(bib_paths, cited_keys))
+    for bundle in args.anon_bundle:
+        findings.extend(check_anon_bundle(bundle))
+    if args.protocol_spec is not None:
+        if not args.protocol_spec.is_file():
+            sys.exit(f"Protocol spec JSON not found: {args.protocol_spec}")
+        findings.extend(check_protocol_spec(tex_files, args.protocol_spec))
 
     ledger: dict[str, Any] | None = None
     if args.fact_ledger is not None:
