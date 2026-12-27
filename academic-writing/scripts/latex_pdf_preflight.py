@@ -65,7 +65,7 @@ RERUN_HINT_RE = re.compile(r"Rerun to get cross-references right|Label\(s\) may 
 # PDF structure & anonymity patterns.
 ENDMATTER_HEADING_RE = re.compile(
     r"^\s*(?:\d+\.?\s+)?(?:references|bibliography|impact\s+statement|broader\s+impact|"
-    r"acknowledg(?:e)?ments?|appendix(?:\s+[A-Z0-9].*)?|neurips\s+paper\s+checklist|"
+    r"acknowledg(?:e)?ments?|appendix(?:\s+[A-Z0-9][^\)\]]*)?|neurips\s+paper\s+checklist|"
     r"llm\s+usage\s+statement|ai\s+disclosure(?:\s+statement)?)\s*$",
     re.IGNORECASE,
 )
