@@ -207,6 +207,63 @@ def set_round_yticks(
         ax.yaxis.set_major_formatter(FormatStrFormatter(fmt))
 
 
+def configure_type1_pgf() -> None:
+    """Configure Matplotlib's ``pgf`` backend (``pdflatex`` + ``helvet`` + ``newtxsf``) for pure Type-1 PDF fonts."""
+    plt.rcParams.update(
+        {
+            "pgf.texsystem": "pdflatex",
+            "pgf.rcfonts": False,
+            "pgf.preamble": "\n".join(
+                [
+                    r"\usepackage[utf8]{inputenc}",
+                    r"\usepackage[T1]{fontenc}",
+                    r"\usepackage[scaled=0.95]{helvet}",
+                    r"\usepackage{newtxsf}",
+                    r"\renewcommand{\familydefault}{\sfdefault}",
+                    r"\DeclareUnicodeCharacter{00B2}{\ensuremath{^{2}}}",
+                    r"\DeclareUnicodeCharacter{00B3}{\ensuremath{^{3}}}",
+                    r"\DeclareUnicodeCharacter{2032}{\ensuremath{^{\prime}}}",
+                    r"\DeclareUnicodeCharacter{2080}{\ensuremath{_{0}}}",
+                    r"\DeclareUnicodeCharacter{2081}{\ensuremath{_{1}}}",
+                    r"\DeclareUnicodeCharacter{2082}{\ensuremath{_{2}}}",
+                    r"\DeclareUnicodeCharacter{2083}{\ensuremath{_{3}}}",
+                    r"\DeclareUnicodeCharacter{2084}{\ensuremath{_{4}}}",
+                    r"\DeclareUnicodeCharacter{2212}{\ensuremath{-}}",
+                    r"\DeclareUnicodeCharacter{2013}{--}",
+                    r"\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}",
+                    r"\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}",
+                    r"\DeclareUnicodeCharacter{2190}{\ensuremath{\leftarrow}}",
+                    r"\DeclareUnicodeCharacter{2191}{\ensuremath{\uparrow}}",
+                    r"\DeclareUnicodeCharacter{2193}{\ensuremath{\downarrow}}",
+                    r"\DeclareUnicodeCharacter{2265}{\ensuremath{\ge}}",
+                    r"\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}",
+                    r"\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}",
+                    r"\DeclareUnicodeCharacter{2260}{\ensuremath{\neq}}",
+                    r"\DeclareUnicodeCharacter{00B7}{\ensuremath{\cdot}}",
+                    r"\DeclareUnicodeCharacter{00B1}{\ensuremath{\pm}}",
+                    r"\DeclareUnicodeCharacter{03C4}{\ensuremath{\tau}}",
+                    r"\DeclareUnicodeCharacter{03B7}{\ensuremath{\eta}}",
+                    r"\DeclareUnicodeCharacter{0394}{\ensuremath{\Delta}}",
+                    r"\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}",
+                    r"\DeclareUnicodeCharacter{03C1}{\ensuremath{\rho}}",
+                    r"\DeclareUnicodeCharacter{03B5}{\ensuremath{\epsilon}}",
+                    r"\DeclareUnicodeCharacter{03B3}{\ensuremath{\gamma}}",
+                ]
+            ),
+        }
+    )
+
+
+def save_type1_pdf(fig: Figure, pdf_path: str | Path, **kwargs: object) -> Path:
+    """Save ``fig`` to ``pdf_path`` via ``pgf``/``pdflatex`` so 100% of embedded fonts are pure Type-1."""
+    configure_type1_pgf()
+    kw = dict(kwargs)
+    kw.pop("format", None)
+    out = Path(pdf_path)
+    fig.savefig(out, backend="pgf", **kw)
+    return out
+
+
 def finalize_figure(
     fig: Figure,
     out_path: str | Path,
@@ -247,41 +304,7 @@ def finalize_figure(
         save_kwargs["bbox_inches"] = "tight"
         save_kwargs["pad_inches"] = pad
     if type1_pdf and "pdf" in formats:
-        plt.rcParams.update(
-            {
-                "pgf.texsystem": "pdflatex",
-                "pgf.rcfonts": False,
-                "pgf.preamble": "\n".join(
-                    [
-                        r"\usepackage[utf8]{inputenc}",
-                        r"\usepackage[T1]{fontenc}",
-                        r"\usepackage[scaled=0.95]{helvet}",
-                        r"\usepackage{newtxsf}",
-                        r"\renewcommand{\familydefault}{\sfdefault}",
-                        r"\DeclareUnicodeCharacter{2212}{\ensuremath{-}}",
-                        r"\DeclareUnicodeCharacter{2013}{--}",
-                        r"\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}",
-                        r"\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}",
-                        r"\DeclareUnicodeCharacter{2190}{\ensuremath{\leftarrow}}",
-                        r"\DeclareUnicodeCharacter{2191}{\ensuremath{\uparrow}}",
-                        r"\DeclareUnicodeCharacter{2193}{\ensuremath{\downarrow}}",
-                        r"\DeclareUnicodeCharacter{2265}{\ensuremath{\ge}}",
-                        r"\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}",
-                        r"\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}",
-                        r"\DeclareUnicodeCharacter{2260}{\ensuremath{\neq}}",
-                        r"\DeclareUnicodeCharacter{00B7}{\ensuremath{\cdot}}",
-                        r"\DeclareUnicodeCharacter{00B1}{\ensuremath{\pm}}",
-                        r"\DeclareUnicodeCharacter{03C4}{\ensuremath{\tau}}",
-                        r"\DeclareUnicodeCharacter{03B7}{\ensuremath{\eta}}",
-                        r"\DeclareUnicodeCharacter{0394}{\ensuremath{\Delta}}",
-                        r"\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}",
-                        r"\DeclareUnicodeCharacter{03C1}{\ensuremath{\rho}}",
-                        r"\DeclareUnicodeCharacter{03B5}{\ensuremath{\epsilon}}",
-                        r"\DeclareUnicodeCharacter{03B3}{\ensuremath{\gamma}}",
-                    ]
-                ),
-            }
-        )
+        configure_type1_pgf()
     for fmt in formats:
         target = stem.with_suffix(f".{fmt}")
         if fmt == "pdf" and type1_pdf:
