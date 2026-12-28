@@ -859,6 +859,98 @@ def check_text_files(
     return findings, cited_keys, included_graphics
 
 
+GEN_AI_FIG_MARKER_RE = re.compile(
+    r"(?:nanobanana|nano[_-]?banana|imagen|dall[_-]?e|midjourney|stable[_-]?diffusion|flux[_-]?dev|flux[_-]?pro)",
+    re.IGNORECASE,
+)
+AI_DISCLOSURE_HEADING_RE = re.compile(
+    r"\\(?:section|subsection|paragraph)\*?\{[^}]*\b(?:ai\s+disclosure|use\s+of\s+(?:generative\s+)?ai|generative\s+ai)\b[^}]*\}",
+    re.IGNORECASE,
+)
+AI_FIG_DISCLOSURE_BODY_RE = re.compile(
+    r"\b(?:illustrat\w*|figur\w*|schemat\w*|diagram\w*|inset\w*|image\s+generat\w*|visual\s+asset\w*|nano\s*banana)\b",
+    re.IGNORECASE,
+)
+
+
+def check_ai_illustration_disclosure_and_manifest_sources(
+    main_tex: pathlib.Path,
+    tex_files: list[pathlib.Path],
+    included_graphics: list[str],
+    *,
+    has_anon_bundle: bool = False,
+) -> list[Finding]:
+    """Enforce generative-AI figure disclosure and flag prose-scraped or non-standalone manifest builders."""
+    out: list[Finding] = []
+    ms_dir = main_tex.resolve().parent
+    fig_dir = ms_dir / "figures"
+
+    # 1. Detect generative-AI figure assets across main includes and standalone figure .tex sources.
+    gen_ai_assets: list[str] = []
+    for g in included_graphics:
+        if GEN_AI_FIG_MARKER_RE.search(g):
+            gen_ai_assets.append(g)
+    if fig_dir.is_dir():
+        for ftex in sorted(fig_dir.rglob("*.tex")):
+            txt = "\n".join(strip_tex_comment(ln) for ln in ftex.read_text(encoding="utf-8", errors="replace").splitlines())
+            for gm in INCLUDEGRAPHICS_RE.finditer(txt):
+                gpath = gm.group(1).strip()
+                if GEN_AI_FIG_MARKER_RE.search(gpath):
+                    gen_ai_assets.append(f"{ftex.name}:{gpath}")
+
+    if gen_ai_assets:
+        combined_tex = "\n".join(
+            "\n".join(strip_tex_comment(ln) for ln in tf.read_text(encoding="utf-8", errors="replace").splitlines())
+            for tf in tex_files
+        )
+        m_head = AI_DISCLOSURE_HEADING_RE.search(combined_tex)
+        if m_head is not None:
+            after_head = combined_tex[m_head.end() :]
+            next_sec = re.search(r"\\(?:section|subsection)\*?\{|\\end\{document\}", after_head)
+            disc_body = after_head[: next_sec.start()] if next_sec else after_head
+            if not AI_FIG_DISCLOSURE_BODY_RE.search(disc_body):
+                out.append(
+                    Finding(
+                        "FAIL",
+                        "AI.FIG_UNDISCLOSED",
+                        main_tex.name,
+                        1,
+                        "AI Disclosure",
+                        f"Generative-AI figure asset(s) detected ({gen_ai_assets[0]}), but AI Disclosure section does not mention illustration/figure generation.",
+                    )
+                )
+
+    # 2. Check manifest/table builders for intermediate Markdown prose scraping and non-standalone external paths.
+    for builder in sorted(ms_dir.glob("build_manifest*.py")) + sorted(ms_dir.glob("make_tables*.py")):
+        if not builder.is_file():
+            continue
+        btxt = builder.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"\.md[\"']\)", btxt) and re.search(r"\bre\.search\s*\(", btxt):
+            out.append(
+                Finding(
+                    "WARN",
+                    "PROTO.PROSE_SYNTHESIS_SOURCE",
+                    builder.name,
+                    1,
+                    ".md",
+                    f"{builder.name} parses empirical fields via regex from a .md prose synthesis file; bind directly to primary structured JSON / PROVENANCE.json to prevent semantic mis-binding.",
+                )
+            )
+        if has_anon_bundle and re.search(r"/(?:Users|home)/[A-Za-z0-9_.-]+/", btxt):
+            if "frozen_manuscript_records" not in btxt and "anonymous_release/data" not in btxt:
+                out.append(
+                    Finding(
+                        "WARN",
+                        "ANON.EXTERNAL_MANIFEST_DEP",
+                        builder.name,
+                        1,
+                        "/Users/",
+                        f"{builder.name} references host-local directories without a standalone anonymous_release/data fallback.",
+                    )
+                )
+    return out
+
+
 def check_bib_files(bib_paths: list[pathlib.Path], cited_keys: set[str]) -> list[Finding]:
     findings: list[Finding] = []
     seen_keys: dict[str, tuple[str, int]] = {}
@@ -3414,6 +3506,14 @@ def main(argv: list[str] | None = None) -> int:
                     )
     for bundle in args.anon_bundle:
         findings.extend(check_anon_bundle(bundle, tex_files=tex_files))
+    findings.extend(
+        check_ai_illustration_disclosure_and_manifest_sources(
+            args.manuscript,
+            tex_files,
+            graphics,
+            has_anon_bundle=bool(args.anon_bundle),
+        )
+    )
     protocol_spec_assertions: int | None = None
     protocol_spec_prose: int | None = None
     protocol_spec_code: int | None = None

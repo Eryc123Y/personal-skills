@@ -706,6 +706,7 @@ def audit_paper_pdf(
     margin_ratio: float = 0.025,
     render_dpi: int = 144,
     min_rendered_font_pt: float = DEFAULT_MIN_RENDERED_FONT_PT,
+    type1_only: bool = False,
 ) -> tuple[dict[str, Any], list[Finding]]:
     """Audit full compiled paper PDF for page budget, fonts, anonymity, and visual layout defects."""
     findings: list[Finding] = []
@@ -769,6 +770,7 @@ def audit_paper_pdf(
             p_warns: list[str] = []
 
             # Fonts
+            seen_ttf_bases: set[str] = set()
             for _, ext, kind, base, *_ in page.get_fonts(full=True):
                 if kind == "Type3":
                     msg = f"Type 3 bitmap font detected ({base})"
@@ -778,6 +780,15 @@ def audit_paper_pdf(
                     msg = f"Unembedded font detected ({base})"
                     p_errs.append(msg)
                     findings.append(Finding("FAIL", "PDF.FONT", pnum, msg, base))
+                elif ext == "ttf" and base not in seen_ttf_bases:
+                    seen_ttf_bases.add(base)
+                    msg = f"CID TrueType (Type 42) font detected ({base}); strict Type-1 venues (e.g., ICML) prefer pure Type-1 PostScript fonts."
+                    if type1_only:
+                        p_errs.append(msg)
+                        findings.append(Finding("FAIL", "PDF.FONT_TRUETYPE", pnum, msg, base))
+                    else:
+                        p_warns.append(msg)
+                        findings.append(Finding("WARN", "PDF.FONT_TRUETYPE", pnum, msg, base))
 
             # Text-level checks on rendered page
             ptxt = pages_text[idx]
@@ -1017,6 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
         help=f"Minimum rendered non-script font size in pt on PDF pages before flagging VIS.TINY_TEXT (default {DEFAULT_MIN_RENDERED_FONT_PT}; 0 disables)",
     )
     ap.add_argument("--contact-sheet", type=pathlib.Path, default=None, help="Optional output directory to render single _grid.png + error zooms")
+    ap.add_argument("--type1-only", action="store_true", help="Fail on CID TrueType (Type 42) fonts in addition to Type 3 bitmap fonts (strict ICML Type-1 compliance)")
     ap.add_argument("--timeout", type=int, default=120, help="Build timeout in seconds (default 120)")
     ap.add_argument("--json", action="store_true", help="Emit structured JSON report")
     ap.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on warnings as well as failures")
@@ -1106,6 +1118,7 @@ def main(argv: list[str] | None = None) -> int:
                 total_page_limit=args.total_page_limit,
                 margin_ratio=args.margin_ratio,
                 min_rendered_font_pt=args.min_font_pt,
+                type1_only=args.type1_only,
             )
             findings.extend(pdf_findings)
             if args.contact_sheet is not None:

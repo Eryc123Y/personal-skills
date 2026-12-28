@@ -215,13 +215,21 @@ def finalize_figure(
     close: bool = True,
     pad: float = 0.02,
     tight: bool = True,
+    type1_pdf: bool | None = None,
 ) -> list[Path]:
     """Save ``fig`` in each format and return the written paths.
 
     Without ``formats``, the suffix of ``out_path`` is used; with no suffix,
     the figure is saved as PDF (vector, for the paper) and PNG (preview).
     Pass ``tight=False`` when preserving exact ``figsize`` width in points.
+    When ``type1_pdf=True`` (or ``PAPERFIG_TYPE1_PDF=1``), PDF output is
+    compiled via Matplotlib's ``pgf`` ``pdflatex`` backend with ``helvet`` +
+    ``newtxsf`` so 100% of embedded fonts are pure Type-1 PostScript fonts.
     """
+    import os
+
+    if type1_pdf is None:
+        type1_pdf = os.environ.get("PAPERFIG_TYPE1_PDF", "").strip() in ("1", "true", "yes")
     out_path = Path(out_path)
     if formats is None:
         suffix = out_path.suffix.lstrip(".").lower()
@@ -238,9 +246,48 @@ def finalize_figure(
     if tight:
         save_kwargs["bbox_inches"] = "tight"
         save_kwargs["pad_inches"] = pad
+    if type1_pdf and "pdf" in formats:
+        plt.rcParams.update(
+            {
+                "pgf.texsystem": "pdflatex",
+                "pgf.rcfonts": False,
+                "pgf.preamble": "\n".join(
+                    [
+                        r"\usepackage[utf8]{inputenc}",
+                        r"\usepackage[T1]{fontenc}",
+                        r"\usepackage[scaled=0.95]{helvet}",
+                        r"\usepackage{newtxsf}",
+                        r"\renewcommand{\familydefault}{\sfdefault}",
+                        r"\DeclareUnicodeCharacter{2212}{\ensuremath{-}}",
+                        r"\DeclareUnicodeCharacter{2013}{--}",
+                        r"\DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}",
+                        r"\DeclareUnicodeCharacter{2192}{\ensuremath{\rightarrow}}",
+                        r"\DeclareUnicodeCharacter{2190}{\ensuremath{\leftarrow}}",
+                        r"\DeclareUnicodeCharacter{2191}{\ensuremath{\uparrow}}",
+                        r"\DeclareUnicodeCharacter{2193}{\ensuremath{\downarrow}}",
+                        r"\DeclareUnicodeCharacter{2265}{\ensuremath{\ge}}",
+                        r"\DeclareUnicodeCharacter{2264}{\ensuremath{\le}}",
+                        r"\DeclareUnicodeCharacter{2248}{\ensuremath{\approx}}",
+                        r"\DeclareUnicodeCharacter{2260}{\ensuremath{\neq}}",
+                        r"\DeclareUnicodeCharacter{00B7}{\ensuremath{\cdot}}",
+                        r"\DeclareUnicodeCharacter{00B1}{\ensuremath{\pm}}",
+                        r"\DeclareUnicodeCharacter{03C4}{\ensuremath{\tau}}",
+                        r"\DeclareUnicodeCharacter{03B7}{\ensuremath{\eta}}",
+                        r"\DeclareUnicodeCharacter{0394}{\ensuremath{\Delta}}",
+                        r"\DeclareUnicodeCharacter{03C0}{\ensuremath{\pi}}",
+                        r"\DeclareUnicodeCharacter{03C1}{\ensuremath{\rho}}",
+                        r"\DeclareUnicodeCharacter{03B5}{\ensuremath{\epsilon}}",
+                        r"\DeclareUnicodeCharacter{03B3}{\ensuremath{\gamma}}",
+                    ]
+                ),
+            }
+        )
     for fmt in formats:
         target = stem.with_suffix(f".{fmt}")
-        fig.savefig(target, **save_kwargs)
+        if fmt == "pdf" and type1_pdf:
+            fig.savefig(target, backend="pgf", **save_kwargs)
+        else:
+            fig.savefig(target, **save_kwargs)
         saved.append(target)
     if close:
         plt.close(fig)
