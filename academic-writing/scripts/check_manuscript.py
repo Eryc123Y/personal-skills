@@ -868,7 +868,8 @@ AI_DISCLOSURE_HEADING_RE = re.compile(
     re.IGNORECASE,
 )
 AI_FIG_DISCLOSURE_BODY_RE = re.compile(
-    r"\b(?:illustrat\w*|figur\w*|schemat\w*|diagram\w*|inset\w*|image\s+generat\w*|visual\s+asset\w*|nano\s*banana)\b",
+    r"\b(?:illustrat\w*|image[- ]generat\w*|nano\s*banana|imagen|dall[- ]?e|midjourney|"
+    r"(?:generat\w*|ai[- ]assisted)\s+(?:[A-Za-z0-9_-]+\s+){0,5}(?:figur\w*|schemat\w*|diagram\w*|inset\w*|visual\w*))\b",
     re.IGNORECASE,
 )
 
