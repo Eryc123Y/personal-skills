@@ -137,6 +137,7 @@ SANS_MATH_PREFIXES = (
     "txsyc",
     "ntxsy",
     "ntxex",
+    "rtx",
     "sfmath",
     "mathkerncmssi",
 )
@@ -487,8 +488,13 @@ def check(
             for sp in line["spans"]
             if sp["text"].strip()
         ]
+        line_texts = [
+            "".join(sp["text"] for sp in line["spans"])
+            for block in page.get_text("dict")["blocks"]
+            for line in block.get("lines", [])
+        ]
         sizes = collections.Counter(round(sp["size"] * 2) / 2 for sp in spans)
-        word_count = sum(len(sp["text"].split()) for sp in spans)
+        word_count = sum(len(lt.split()) for lt in line_texts)
         optical_scripts = 0
         base_spans: list[dict[str, Any]] = []
         tilted_samples: list[str] = []
@@ -540,11 +546,6 @@ def check(
         script_note = f", {optical_scripts} optical script(s)" if optical_scripts else ""
         facts.append(f"type       {size_str}  ({word_count} words{script_note})")
 
-        line_texts = [
-            "".join(sp["text"] for sp in line["spans"])
-            for block in page.get_text("dict")["blocks"]
-            for line in block.get("lines", [])
-        ]
         full_text = "\n".join(line_texts)
         jargon_hits = sorted(set(SNAKE_JARGON_RE.findall(full_text)) | set(FILE_JARGON_RE.findall(full_text)))
         if jargon_hits:
