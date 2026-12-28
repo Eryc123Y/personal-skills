@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import hashlib
 import json
 import math
@@ -39,6 +40,8 @@ import tempfile
 import time
 from dataclasses import asdict, dataclass
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 import pymupdf
 from PIL import Image
@@ -65,8 +68,8 @@ RERUN_HINT_RE = re.compile(r"Rerun to get cross-references right|Label\(s\) may 
 # PDF structure & anonymity patterns.
 ENDMATTER_HEADING_RE = re.compile(
     r"^\s*(?:\d+\.?\s+)?(?:references|bibliography|impact\s+statement|broader\s+impact|"
-    r"acknowledg(?:e)?ments?|appendix(?:\s+[A-Z0-9][^\)\]]*)?|neurips\s+paper\s+checklist|"
-    r"llm\s+usage\s+statement|ai\s+disclosure(?:\s+statement)?)\s*$",
+    r"acknowledg(?:e)?ments?|appendix(?:\s+[A-Z0-9](?:\s*[:.\-]\s*[^.!?]{1,50})?)?|"
+    r"neurips\s+paper\s+checklist|llm\s+usage\s+statement|ai\s+disclosure(?:\s+statement)?)\s*$",
     re.IGNORECASE,
 )
 VENUE_SUBJECT_ALLOW_RE = re.compile(
@@ -81,7 +84,14 @@ CODE_HOST_URL_RE = re.compile(
     r"https?://(?:www\.)?(?:github|gitlab|bitbucket)\.(?:com|org)/[^\s\}\)\]>\"',;]+",
     re.IGNORECASE,
 )
-ANON_URL_ALLOW_RE = re.compile(r"(?:anonymous|anon[-_]?repo|example\.com|placeholder|4open\.science)", re.IGNORECASE)
+ANON_URL_ALLOW_RE = re.compile(
+    r"^https?://(?:www\.)?(?:example\.com(?:/|$)|anonymous\.4open\.science(?:/|$)|"
+    r"(?:github|gitlab|bitbucket)\.(?:com|org)/(?:anonymous|anon[-_]?repo|placeholder)(?:/|$))",
+    re.IGNORECASE,
+)
+ANON_META_ALLOW_RE = re.compile(r"^\s*anonymous(?:\s+authors?)?\s*$", re.IGNORECASE)
+SUMMARY_UNDEF_REF_RE = re.compile(r"LaTeX Warning:\s+There were undefined references\.", re.IGNORECASE)
+SUMMARY_UNDEF_CITE_RE = re.compile(r"LaTeX Warning:\s+There were undefined citations\.", re.IGNORECASE)
 TABLE_CAPTION_RE = re.compile(r"\bTable\s+\d+\s*[:.]", re.IGNORECASE)
 
 # Visual preflight thresholds (adapted from TexAgentBench MIT tf_visual_preflight).
@@ -91,6 +101,13 @@ NEAR_EMPTY_INK_RATIO = 0.003
 TRAILING_WHITESPACE_WARN_RATIO = 0.45
 MARGIN_MIN_PX = 12
 MARGIN_DARK_PIXEL_MIN = 80
+DEFAULT_MIN_RENDERED_FONT_PT = 5.5
+TINY_TEXT_HARD_FAIL_PT = 4.5
+SCRIPT_HARD_FLOOR_PT = 3.5
+TEX_MATH_SCRIPT_FONT_RE = re.compile(
+    r"(?:^|[+])(?:cmmi|cmr|cmsy|cmex|lmr|lmmi|lmsy|msam|msbm|txsy|ntxsy|ntxmi|sfss0|sfrm0)[567]\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -143,10 +160,21 @@ def run_clean_build(
         prev = env.get(var, "")
         env[var] = f"{repo_dir}{sep}{prev}"
 
+    latexmk_bin = shutil.which("latexmk")
     if engine == "latexmk":
         cmd = [
             binary,
             "-pdf",
+            "-no-shell-escape",
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            f"-outdir={out_dir}",
+            main_tex.name,
+        ]
+    elif engine in ("xelatex", "lualatex") and latexmk_bin:
+        cmd = [
+            latexmk_bin,
+            f"-{engine}",
             "-no-shell-escape",
             "-interaction=nonstopmode",
             "-halt-on-error",
@@ -168,17 +196,26 @@ def run_clean_build(
             raise ValueError(f"Forbidden LaTeX flag detected: {tok}")
 
     t0 = time.monotonic()
+    passes_needed = 1 if (engine == "latexmk" or (engine in ("xelatex", "lualatex") and latexmk_bin)) else 2
+    exit_code = 0
+    stderr_tail = ""
     try:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(repo_dir),
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
-        exit_code = proc.returncode
-        stderr_tail = (proc.stderr or "").strip()[-1200:]
+        for _pass_idx in range(passes_needed):
+            rem_t = max(5.0, timeout - (time.monotonic() - t0))
+            proc = subprocess.run(
+                cmd,
+                cwd=str(repo_dir),
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=rem_t,
+            )
+            exit_code = proc.returncode
+            stderr_tail = (proc.stderr or "").strip()[-1200:]
+            if exit_code != 0:
+                break
     except subprocess.TimeoutExpired:
         return {
             "ok": False,
@@ -240,8 +277,15 @@ def summarize_latex_log(
                     out.append(val)
         return out
 
+    unwrapped = re.sub(r"\n(?![!\(\s]|LaTeX |Package |Overfull |Underfull |Output )", "", "\n".join(lines))
     undef_refs = _uniq(UNDEFINED_REF_RE)
+    for m in UNDEFINED_REF_RE.finditer(unwrapped):
+        if m.group(1) not in undef_refs:
+            undef_refs.append(m.group(1))
     undef_cites = _uniq(UNDEFINED_CITE_RE)
+    for m in UNDEFINED_CITE_RE.finditer(unwrapped):
+        if m.group(1) not in undef_cites:
+            undef_cites.append(m.group(1))
     dup_dests = _uniq(DUPLICATE_DEST_RE)
     rerun_needed = any(RERUN_HINT_RE.search(ln) for ln in lines)
 
@@ -249,6 +293,10 @@ def summarize_latex_log(
         findings.append(Finding("FAIL", "LOG.UNDEF_REF", None, f"Undefined reference `{ref}` in build log.", ref))
     for cite in undef_cites:
         findings.append(Finding("FAIL", "LOG.UNDEF_CITE", None, f"Undefined citation `{cite}` in build log.", cite))
+    if not undef_refs and any(SUMMARY_UNDEF_REF_RE.search(ln) for ln in lines):
+        findings.append(Finding("FAIL", "LOG.UNDEF_REF", None, "LaTeX summary reports undefined references in build log.", "There were undefined references."))
+    if not undef_cites and any(SUMMARY_UNDEF_CITE_RE.search(ln) for ln in lines):
+        findings.append(Finding("FAIL", "LOG.UNDEF_CITE", None, "LaTeX summary reports undefined citations in build log.", "There were undefined citations."))
     if dup_dests:
         findings.append(
             Finding(
@@ -295,8 +343,15 @@ def summarize_latex_log(
             )
         )
 
+    output = re.search(
+        r"(?m)^Output written on (.+?) \((\d+) pages?(?:,\s*(\d+) bytes)?\)\.",
+        full_text,
+    )
     summary = {
         "log_file": str(log_path),
+        "output_name": pathlib.Path(output[1]).name if output else None,
+        "output_pages": int(output[2]) if output else None,
+        "output_bytes": int(output[3]) if output and output[3] else None,
         "first_fatal": first_fatal,
         "undefined_refs": undef_refs,
         "undefined_citations": undef_cites,
@@ -384,21 +439,38 @@ def _column_metrics(ink_mask: Image.Image) -> dict[str, Any]:
 
 
 def _detect_endmatter_page(pages_text: list[str]) -> tuple[int | None, int]:
-    """Return (first_endmatter_page_1based, estimated_main_body_pages)."""
+    """Return (first_endmatter_page_1based, estimated_main_body_pages).
+
+    Identifies repeated running headers across pages (ignoring review line numbers) so
+    short body lines on the boundary page are counted while repeated running headers are not (M31).
+    """
     total = len(pages_text)
-    for idx, txt in enumerate(pages_text):
+    page_non_num: list[list[str]] = []
+    first_line_counts: collections.Counter[str] = collections.Counter()
+    for txt in pages_text:
+        nn = [ln.strip() for ln in txt.splitlines() if ln.strip() and not re.fullmatch(r"\d+", ln.strip())]
+        page_non_num.append(nn)
+        if nn:
+            first_line_counts[nn[0]] += 1
+
+    running_headers = {
+        line for line, cnt in first_line_counts.items()
+        if cnt >= 2 and len(line) <= 110
+    }
+
+    for idx, nn_lines in enumerate(page_non_num):
         pnum = idx + 1
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        seen_chars = 0
-        total_chars = max(1, sum(len(ln) for ln in lines))
-        for ln in lines:
+        body_lines_before: list[str] = []
+        for ln in nn_lines:
             if ENDMATTER_HEADING_RE.match(ln):
-                # If end-matter heading appears near top of page (<= 20% of page text),
-                # main body ended on the previous page.
-                if pnum > 1 and (seen_chars / total_chars) <= 0.20:
+                substantive = [
+                    bl for bi, bl in enumerate(body_lines_before)
+                    if not (bi == 0 and (bl in running_headers or VENUE_SUBJECT_ALLOW_RE.match(bl)))
+                ]
+                if pnum > 1 and not substantive:
                     return pnum, pnum - 1
                 return pnum, pnum
-            seen_chars += len(ln)
+            body_lines_before.append(ln)
     return None, total
 
 
@@ -467,6 +539,163 @@ def _footer_overlap_samples(page: pymupdf.Page, pnum: int) -> list[str]:
     return hits
 
 
+def _tiny_rendered_text_samples(
+    page: pymupdf.Page,
+    min_font_pt: float = DEFAULT_MIN_RENDERED_FONT_PT,
+) -> tuple[list[tuple[float, str]], list[tuple[float, str]]]:
+    """Detect unreadable non-script rendered text (e.g. downscaled vector figures) < min_font_pt.
+
+    Uses O(N) y-band spatial indexing, true baseline origin displacement (not bbox center),
+    and queue-based O(N) transitive chaining for multi-span subscripts:
+    - Hard floor SCRIPT_HARD_FLOOR_PT (3.5 pt): no span < 3.5 pt can be excused as a script.
+    - Isolated single-character alphanumeric glyphs ('X', '0') are preserved and checked.
+    - Same-baseline small labels beside normal text (e.g. 4pt 'fwd' next to 10pt 'Normal'
+      at identical baseline origin y) are NOT excused.
+    """
+    if min_font_pt <= 0:
+        return [], []
+    # Spatial hash buckets (y_band, x_bucket) keep direct-script & BFS lookup O(1) even on dense lines (N5)
+    band_h = 12.0
+    x_bucket_w = 24.0
+    parent_grid: dict[tuple[int, int], list[dict[str, Any]]] = collections.defaultdict(list)
+    small_spans: list[dict[str, Any]] = []
+    small_grid: dict[tuple[int, int], list[int]] = collections.defaultdict(list)
+
+    for blk in page.get_text("dict").get("blocks", []):
+        for li, ln in enumerate(blk.get("lines", [])):
+            ldir = ln.get("dir", (1.0, 0.0))
+            for sp in ln.get("spans", []):
+                txt = sp.get("text", "").strip()
+                if not txt:
+                    continue
+                sz = float(sp.get("size", 0.0))
+                if sz <= 0.0:
+                    continue
+                x0, y0, x1, y1 = sp["bbox"]
+                origin = sp.get("origin") or (x0, y1)
+                rec = {
+                    "txt": txt,
+                    "sz": sz,
+                    "x0": x0,
+                    "y0": y0,
+                    "x1": x1,
+                    "y1": y1,
+                    "y_mid": 0.5 * (y0 + y1),
+                    "ox": float(origin[0]),
+                    "oy": float(origin[1]),
+                    "dir": ldir,
+                    "font": str(sp.get("font") or ""),
+                }
+                if sz >= min_font_pt - 0.05:
+                    b0 = int(y0 // band_h) - 1
+                    b1 = int(y1 // band_h) + 1
+                    xb0 = int(x0 // x_bucket_w) - 1
+                    xb1 = int(x1 // x_bucket_w) + 1
+                    for b in range(b0, b1 + 1):
+                        for xb in range(xb0, xb1 + 1):
+                            parent_grid[(b, xb)].append(rec)
+                else:
+                    s_idx = len(small_spans)
+                    small_spans.append(rec)
+                    sb = int(rec["oy"] // 8.0)
+                    sxb0 = int(x0 // x_bucket_w) - 1
+                    sxb1 = int(x1 // x_bucket_w) + 1
+                    for b in (sb - 1, sb, sb + 1):
+                        for xb in range(sxb0, sxb1 + 1):
+                            small_grid[(b, xb)].append(s_idx)
+
+    if not small_spans:
+        return [], []
+
+    def _is_direct_script(rec: dict[str, Any]) -> bool:
+        sz = rec["sz"]
+        if sz < SCRIPT_HARD_FLOOR_PT - 0.05:
+            return False
+        txt = rec["txt"]
+        if not (1 <= len(txt) <= 4) or any(ch.isspace() for ch in txt):
+            return False
+        sx0, sy0, sx1, sy1, soy = rec["x0"], rec["y0"], rec["x1"], rec["y1"], rec["oy"]
+        band = int(rec["y_mid"] // band_h)
+        seen_ids: set[int] = set()
+        for xb in {int(sx0 // x_bucket_w), int(sx1 // x_bucket_w)}:
+            for par in parent_grid.get((band, xb), ()):
+                pid = id(par)
+                if pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+                psz = par["sz"]
+                if psz < sz * 1.15:
+                    continue
+                if abs(float(rec["dir"][0]) - float(par["dir"][0])) > 0.25:
+                    continue
+                px0, py0, px1, py1, poy = par["x0"], par["y0"], par["x1"], par["y1"], par["oy"]
+                ph = max(4.0, py1 - py0)
+                horiz_right = -1.5 <= (sx0 - px1) <= 4.5
+                horiz_left = -1.5 <= (px0 - sx1) <= 3.0
+                if not (horiz_right or horiz_left):
+                    continue
+                vert_overlap = (sy1 >= py0 - 0.20 * ph) and (sy0 <= py1 + 0.20 * ph)
+                if not vert_overlap:
+                    continue
+                is_math_font = bool(TEX_MATH_SCRIPT_FONT_RE.search(rec["font"]))
+                # For non-math fonts (e.g. Helvetica), only exempt 1-2 char indices or digits, NEVER 3-4 letter words like 'fwd'/'rev' (M22)
+                if not is_math_font and not re.fullmatch(r"(?:\d{1,3}|[A-Za-z0-9,\-\+\*†‡§]{1,2})", txt):
+                    continue
+                is_sub = (soy > poy + (0.08 if is_math_font else 0.14) * ph) and (sy1 <= py1 + 0.55 * ph)
+                is_sup = (soy < poy - (0.18 if is_math_font else 0.26) * ph) and (sy0 >= py0 - 0.55 * ph)
+                if is_sub or is_sup or (is_math_font and abs(soy - poy) >= 0.04 * ph):
+                    return True
+        return False
+
+    is_script_idx: set[int] = set()
+    queue: collections.deque[int] = collections.deque()
+    for idx_s, rec in enumerate(small_spans):
+        if _is_direct_script(rec):
+            is_script_idx.add(idx_s)
+            queue.append(idx_s)
+
+    chain_depth: dict[int, int] = {i: 0 for i in is_script_idx}
+    while queue:
+        anc_i = queue.popleft()
+        if chain_depth[anc_i] >= 16:
+            continue
+        anc = small_spans[anc_i]
+        sb = int(anc["oy"] // 8.0)
+        for xb in {int(anc["x0"] // x_bucket_w), int(anc["x1"] // x_bucket_w)}:
+            for cand_i in small_grid.get((sb, xb), ()):
+                if cand_i in is_script_idx:
+                    continue
+                rec = small_spans[cand_i]
+                if rec["sz"] < SCRIPT_HARD_FLOOR_PT - 0.05 or len(rec["txt"]) > 4 or any(ch.isspace() for ch in rec["txt"]):
+                    continue
+                if abs(rec["oy"] - anc["oy"]) <= 1.8 and abs(rec["sz"] - anc["sz"]) <= 1.2:
+                    if (-1.0 <= (rec["x0"] - anc["x1"]) <= 4.0) or (-1.0 <= (anc["x0"] - rec["x1"]) <= 3.0):
+                        is_script_idx.add(cand_i)
+                        chain_depth[cand_i] = chain_depth[anc_i] + 1
+                        queue.append(cand_i)
+
+    hard_fails: list[tuple[float, str]] = []
+    warns: list[tuple[float, str]] = []
+    seen_txt: set[str] = set()
+    for idx_s, rec in enumerate(small_spans):
+        if idx_s in is_script_idx:
+            continue
+        txt = rec["txt"]
+        if not any(ch.isalnum() for ch in txt):
+            continue
+        sz = rec["sz"]
+        key = f"{sz:.1f}:{txt[:24]}"
+        if key in seen_txt:
+            continue
+        seen_txt.add(key)
+        sample = (round(sz, 2), txt[:28])
+        if sz < min(TINY_TEXT_HARD_FAIL_PT, min_font_pt) - 0.05:
+            hard_fails.append(sample)
+        else:
+            warns.append(sample)
+    return hard_fails[:6], warns[:6]
+
+
 def audit_paper_pdf(
     pdf_path: pathlib.Path,
     *,
@@ -475,6 +704,7 @@ def audit_paper_pdf(
     total_page_limit: int | None = None,
     margin_ratio: float = 0.025,
     render_dpi: int = 144,
+    min_rendered_font_pt: float = DEFAULT_MIN_RENDERED_FONT_PT,
 ) -> tuple[dict[str, Any], list[Finding]]:
     """Audit full compiled paper PDF for page budget, fonts, anonymity, and visual layout defects."""
     findings: list[Finding] = []
@@ -511,9 +741,9 @@ def audit_paper_pdf(
         if anonymous:
             for field in ("author", "subject"):
                 val = str(meta.get(field) or "").strip()
-                if not val or ANON_URL_ALLOW_RE.search(val):
+                if not val or ANON_META_ALLOW_RE.match(val):
                     continue
-                if field == "subject" and VENUE_SUBJECT_ALLOW_RE.search(val):
+                if field == "subject" and VENUE_SUBJECT_ALLOW_RE.match(val):
                     continue
                 findings.append(
                     Finding(
@@ -583,6 +813,18 @@ def audit_paper_pdf(
                 msg = f"Oversized float/body overlaps footer page number ({footer_hits[0]})."
                 p_errs.append(msg)
                 findings.append(Finding("FAIL", "VIS.FOOTER_OVERLAP", pnum, msg, "; ".join(footer_hits)))
+
+            tiny_fails, tiny_warns = _tiny_rendered_text_samples(page, min_font_pt=min_rendered_font_pt)
+            if tiny_fails:
+                ev = ", ".join(f"{sz:.1f}pt '{t}'" for sz, t in tiny_fails[:4])
+                msg = f"Unreadable tiny rendered text (<{TINY_TEXT_HARD_FAIL_PT:g}pt; likely over-shrunk vector figure): {ev}"
+                p_errs.append(msg)
+                findings.append(Finding("FAIL", "VIS.TINY_TEXT", pnum, msg, ev))
+            elif tiny_warns:
+                ev = ", ".join(f"{sz:.1f}pt '{t}'" for sz, t in tiny_warns[:4])
+                msg = f"Small rendered text (<{min_rendered_font_pt:g}pt; check downscaled figure labels): {ev}"
+                p_warns.append(msg)
+                findings.append(Finding("WARN", "VIS.TINY_TEXT", pnum, msg, ev))
 
             # Pixel-based visual layout check (in-memory grayscale)
             pix = page.get_pixmap(dpi=render_dpi, colorspace=pymupdf.csGRAY, alpha=False)
@@ -767,6 +1009,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--overfull-warn", type=float, default=10.0, help="Overfull hbox warning threshold in pt (default 10.0)")
     ap.add_argument("--overfull-fail", type=float, default=35.0, help="Overfull hbox fail threshold in pt (default 35.0)")
     ap.add_argument("--margin-ratio", type=float, default=0.025, help="Outer page margin strip ratio for protrusion check (default 0.025)")
+    ap.add_argument(
+        "--min-font-pt",
+        type=float,
+        default=DEFAULT_MIN_RENDERED_FONT_PT,
+        help=f"Minimum rendered non-script font size in pt on PDF pages before flagging VIS.TINY_TEXT (default {DEFAULT_MIN_RENDERED_FONT_PT}; 0 disables)",
+    )
     ap.add_argument("--contact-sheet", type=pathlib.Path, default=None, help="Optional output directory to render single _grid.png + error zooms")
     ap.add_argument("--timeout", type=int, default=120, help="Build timeout in seconds (default 120)")
     ap.add_argument("--json", action="store_true", help="Emit structured JSON report")
@@ -790,8 +1038,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.no_anonymous:
         anonymous = False
 
-    with tempfile.TemporaryDirectory(prefix="latex_preflight_") as tmp_dir_str:
-        tmp_dir = pathlib.Path(tmp_dir_str)
+    # Truly read-only when --skip-compile (zero temp-dir creation, N6)
+    tmp_ctx: Any = contextlib.nullcontext(None) if args.skip_compile else tempfile.TemporaryDirectory(prefix="latex_preflight_")
+    with tmp_ctx as tmp_dir_str:
+        tmp_dir = pathlib.Path(tmp_dir_str) if tmp_dir_str else None
         build_info: dict[str, Any]
         pdf_path: pathlib.Path | None
         log_path: pathlib.Path | None
@@ -809,6 +1059,7 @@ def main(argv: list[str] | None = None) -> int:
                 "log_path": str(log_path) if log_path.is_file() else None,
             }
         else:
+            assert tmp_dir is not None
             if not args.manuscript.is_file():
                 sys.exit(f"Manuscript file not found: {args.manuscript}")
             build_info = run_clean_build(
@@ -853,6 +1104,7 @@ def main(argv: list[str] | None = None) -> int:
                 page_limit=page_limit,
                 total_page_limit=args.total_page_limit,
                 margin_ratio=args.margin_ratio,
+                min_rendered_font_pt=args.min_font_pt,
             )
             findings.extend(pdf_findings)
             if args.contact_sheet is not None:

@@ -1,7 +1,7 @@
 ---
 name: academic-writing
 description: >-
-  Human-led ML/CV academic paper writing, structural calibration, LaTeX style
+  Human-led empirical and theoretical paper writing, structural calibration, LaTeX style
   discipline, and pre-submission deterministic checking. Synthesizes Zhuang Liu
   Lab (Princeton) Writing Guide and AI Paper Checking protocol with
   bestpaper-writing positive Abstract/Introduction storytelling and strict
@@ -12,7 +12,7 @@ description: >-
 
 # Academic Writing
 
-Guide human-led ML and CV paper writing from outline through pre-submission audit. Writing is an act of scientific thinking: the author owns every claim and paragraph, while AI handles structure, claim-evidence alignment, minimal revision suggestions, and exhaustive deterministic checks.
+Guide human-led research writing from outline through pre-submission audit. Writing is an act of scientific thinking: the author owns every claim and paragraph, while AI handles structure, claim-evidence alignment, minimal revision suggestions, and exhaustive deterministic checks.
 
 ## Core Operating Boundaries
 
@@ -64,9 +64,10 @@ python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
   --protocol-spec protocol_spec.json --anon-bundle anonymous_release/ --json
 ```
 
-- **Code-to-prose definition parity (`--protocol-spec`):** Never transcribe thresholds (`|T_k|>2`), inequalities (`>=` vs `>`), floors (`max(IQR, 1e-5)`), or metric denominators (`H*W` vs non-empty union; combined controls vs identity-only; anchors vs scenes) from memory. Export protocol constants from the executable scorer/metrics scripts and verify them programmatically.
-- **Symmetry, non-null & causal discipline:** Report both forward and reverse intervention directions, all advertised datasets, and outlier bounds alongside medians. Express non-significant tests (`p > 0.05`) as `"no statistically detectable difference"` with effect estimates (never `"null"` or `"unchanged"`), and use associative language (`differ`, `stratify`, `alongside`) whenever architecture and training vary jointly.
-- **Byte-level anonymous bundle audit (`--anon-bundle`):** Fails immediately if any `__pycache__`, `*.pyc`, `.DS_Store`, `.git`, or byte-level local home path leaks into an anonymous directory or `.zip`. Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`).
+- **Protocol checks.** Keep paper-specific definitions, model names, inequalities, thresholds and metric denominators in the optional `protocol_spec.json`. Use `scripts/extract_protocol_bindings.py` to generate Python `code_bindings` and add prose `checks`. For empirical comparisons, report every advertised condition, uncertainty and relevant confounder. For proofs, state assumptions and check the formalization separately.
+- **Checkpoint 4.** Use `run_checkpoint4_preflight.py main.tex --mode submission --copy-pdf build/main.pdf --dual-engine --venue icml --page-limit 8 --anon-bundle release.zip --latex-archive manuscript.zip` with the actual venue and limit. Repeat `--latex-archive` for each standalone LaTeX ZIP. Keep the manuscript paths intact, including the main TeX file, local bibliography, styles, classes, BibTeX styles and referenced graphics. The runner checks each entry against the audited sources and rechecks each ZIP digest at sign-off.
+- **Existing builds and waivers.** For a read-only submission check, provide `--skip-compile --pdf main.pdf --log main.log --latex-archive manuscript.zip --no-dual-engine` with a reason. This checks an existing build and records the log, without rebuilding. Use at most one core waiver. For example, a figureless proof with an anonymous Lean bundle may use `--no-protocol-spec --waiver-reason "Pure theory paper"` with a dual-engine build. Use `--no-anon-bundle` with a reason when the protocol is present and no code is shared. Typst manuscripts use Typst checks.
+- **Byte-level & live-parity anonymous bundle audit (`--anon-bundle`):** Scans directories, `.zip`/`.tar*` bundles, and nested archives for `__pycache__`, `*.pyc`, `.DS_Store`, `.git`, and byte-level local home paths; cross-checks manuscript/README test-pass claims against AST `def test_*` counts (`ANON.TEST_COUNT_DRIFT`); and verifies every relative local path referenced in the bundle `README.md` (`ANON.README_PATH_MISSING`). Every FAIL and WARN item prints an exact **Ctrl+F searchable string** (`Search: "..."`).
 
 ### Workflow 4: Live CFP Requirements Fetch & Full-Paper PDF Preflight
 Never rely on hardcoded yearly venue limits. Fetch the target year's live official CFP first, then run the isolated clean build and full-paper visual/anonymity/page-limit preflight:
@@ -80,7 +81,7 @@ uv run --no-project --with pymupdf --with pillow python -B \
   <skill-dir>/scripts/latex_pdf_preflight.py main.tex --rules-json /tmp/cfp_rules.json
 ```
 
-- **Mandatory search fallback (exit `2` or `3`):** If `fetch_venue_rules.py` cannot resolve page limits or anonymity (for example HTTP 403/404, JS-only site, or unpublished future Author Guide), do **not** guess stale numbers. Follow its `suggested_search_queries` via `search_web` or `jina` `read_url` (or check local official `.sty` / project notes) and pass the verified `--page-limit`, `--anonymous`, and `--require-section` flags explicitly.
+- **Mandatory search fallback (exit `2` or `3`):** If `fetch_venue_rules.py` cannot resolve page limits or anonymity (for example HTTP 403/404, JS-only site, or unpublished future Author Guide), do **not** guess stale numbers. Follow its `suggested_search_queries` via `search_web` or `jina` `read_url` (or check local official `.sty` / project notes) and pass the verified `--page-limit` and `--anonymous` flags to `latex_pdf_preflight.py` (and `--require-section` to `check_manuscript.py`).
 - **Read-only audit & Contact Sheet:** Use `--skip-compile --pdf build/main.pdf --log build/main.log` during read-only reviews, and add `--contact-sheet <out_dir>` only when visual page-grid inspection is needed (renders one numbered `_grid.png` plus selective 220-DPI error zooms).
 
 ## Handoff Contract: Figure & Table Plan (to `academic-figures`)

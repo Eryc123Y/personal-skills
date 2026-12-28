@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -11,9 +12,11 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import urllib.error
+import zipfile
 
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
@@ -23,7 +26,10 @@ PREFLIGHT_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "typst_preflight
 DECK_CHECK_SCRIPT = REPO_ROOT / "typst-writer" / "scripts" / "typst_deck_check.py"
 FETCH_CFP_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "fetch_venue_rules.py"
 CHECK_MANUSCRIPT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "check_manuscript.py"
+EXTRACT_PROTO_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "extract_protocol_bindings.py"
 LATEX_PREFLIGHT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "latex_pdf_preflight.py"
+FIGCHECK_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "figcheck.py"
+CHECK_FIG_SCRIPTS = REPO_ROOT / "academic-figures" / "scripts" / "check_figure_scripts.py"
 
 spec = importlib.util.spec_from_file_location("crh", HYGIENE_SCRIPT)
 assert spec and spec.loader
@@ -960,6 +966,1086 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                 )
                 self.assertEqual(p_sc1.returncode, 0)
                 self.assertEqual(p_sc92.returncode, 1)
+
+    def test_protocol_spec_schema_non_vacuous_v1_and_code_bindings(self) -> None:
+        """Verify Gap 1: PROTO.SCHEMA, PROTO.EMPTY, protocol-spec-v1 checks, and AST code_bindings."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+            tex = tdir / "main.tex"
+            tex.write_text(
+                "\\begin{abstract}\nClean abstract.\n\\end{abstract}\n"
+                "\\section{Method}\nThreshold $|T_k|{>}2$ and $\\ge 0.02\\max(\\mathrm{IQR}, 10^{-5})$ \\citep{a2026}.\n"
+                "Line break before comment \\\\% |T_k|{>}5 ignored comment\n",
+                encoding="utf-8",
+            )
+            scorer_py = tdir / "scorer.py"
+            scorer_py.write_text(
+                "DEFAULT_CONTROL_TOL = 1e-5\n"
+                "FLAG_BOOL = True\n"
+                "VALID_DIRS = frozenset({'small_to_wide', 'wide_to_small'})\n"
+                "def check(x):\n"
+                "    return abs(x) > 2\n",
+                encoding="utf-8",
+            )
+
+            # 1. Empty spec must FAIL with PROTO.EMPTY (never vacuously pass!)
+            empty_spec = tdir / "empty.json"
+            empty_spec.write_text("{}", encoding="utf-8")
+            p_emp = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--protocol-spec", str(empty_spec), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_emp.returncode, 1)
+            rep_emp = json.loads(p_emp.stdout)
+            self.assertIn("PROTO.EMPTY", {f["rule"] for f in rep_emp["findings"]})
+            self.assertEqual(rep_emp["protocol_spec_assertions"], 0)
+
+            # 2. Malformed schema (unknown top key + invalid regex) must FAIL with PROTO.SCHEMA
+            bad_schema = tdir / "bad_schema.json"
+            bad_schema.write_text(
+                json.dumps({"bogus_key": 1, "checks": [{"name": "bad", "must_contain_regex": "[unclosed"}]}),
+                encoding="utf-8",
+            )
+            p_sch = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--protocol-spec", str(bad_schema), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_sch.returncode, 1)
+            self.assertIn("PROTO.SCHEMA", {f["rule"] for f in json.loads(p_sch.stdout)["findings"]})
+
+            # 3. Valid v1 checks + AST code_bindings PASS (also verifies \\% comment stripping)
+            good_spec = tdir / "good_spec.json"
+            good_spec.write_text(
+                json.dumps(
+                    {
+                        "schema": "protocol-spec-v1",
+                        "description": "Test spec",
+                        "checks": [
+                            {"name": "tk", "must_contain": "|T_k|{>}2", "must_not_contain": ["|T_k|{>}5"]},
+                            {"name": "iqr", "must_contain_regex": r"\\ge\s*0\.02\\max\(\\mathrm\{IQR\},\s*10\^\{-5\}\)", "must_not_contain_regex": r"> 0\.02\\mathrm\{IQR\}"},
+                        ],
+                        "code_bindings": [
+                            {"name": "tol", "file": "scorer.py", "ast_const": "DEFAULT_CONTROL_TOL", "equals": 1e-5},
+                            {"name": "flag", "file": "scorer.py", "ast_const": "FLAG_BOOL", "equals": True},
+                            {"name": "dirs", "file": "scorer.py", "ast_const": "VALID_DIRS", "equals": ["small_to_wide", "wide_to_small"]},
+                            {"name": "ineq", "file": "scorer.py", "must_contain": "abs(x) > 2"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            p_ok = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--protocol-spec", str(good_spec), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            rep_ok = json.loads(p_ok.stdout)
+            self.assertEqual(rep_ok["summary"]["FAIL"], 0)
+            self.assertEqual(rep_ok["protocol_spec_assertions"], 8)
+
+            # 4. Code drift (changed constant + bool vs int mismatch True vs 1) -> PROTO.CODE_DRIFT
+            drift_spec = tdir / "drift_spec.json"
+            drift_spec.write_text(
+                json.dumps(
+                    {
+                        "schema": "protocol-spec-v1",
+                        "code_bindings": [
+                            {"name": "tol", "file": "scorer.py", "ast_const": "DEFAULT_CONTROL_TOL", "equals": 1e-4},
+                            {"name": "bool_strict", "file": "scorer.py", "ast_const": "FLAG_BOOL", "equals": 1},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            p_dr = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--protocol-spec", str(drift_spec), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_dr.returncode, 1)
+            dr_findings = json.loads(p_dr.stdout)["findings"]
+            self.assertEqual(sum(1 for f in dr_findings if f["rule"] == "PROTO.CODE_DRIFT"), 2)
+
+            # 5. Standalone extract_protocol_bindings.py extract + --verify round-trip
+            ext_out = tdir / "extracted.json"
+            p_ext = subprocess.run(
+                [sys.executable, "-B", str(EXTRACT_PROTO_SCRIPT), str(scorer_py), "--rel-to", str(tdir), "--out", str(ext_out)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ext.returncode, 0, p_ext.stderr)
+            p_ver = subprocess.run(
+                [sys.executable, "-B", str(EXTRACT_PROTO_SCRIPT), "--verify", str(ext_out)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ver.returncode, 0, p_ver.stdout)
+            self.assertTrue(json.loads(p_ver.stdout)["ok"])
+
+    def test_anon_bundle_live_test_count_readme_and_nested_archive_leaks(self) -> None:
+        """Verify Gap 4: ANON.TEST_COUNT_DRIFT (with macros), ANON.README_PATH_MISSING, and nested zip/tar leaks."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+            macros = tdir / "macros.tex"
+            macros.write_text("\\newcommand{\\ValScorerTests}{23}\n", encoding="utf-8")
+            tex = tdir / "main.tex"
+            tex.write_text(
+                "\\input{macros}\n"
+                "\\begin{abstract}\nClean abstract.\n\\end{abstract}\n"
+                "\\section{Repro}\nRunning \\texttt{python3 -B -m unittest discover -s scorer -p \"test\\_*.py\" -v} "
+                "(\\ValScorerTests{}/\\ValScorerTests{} passing) verifies tables \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+
+            # Build clean bundle with 23 tests in scorer/test_scorer.py and valid README paths
+            bundle = tdir / "anon_ok"
+            (bundle / "scorer").mkdir(parents=True)
+            (bundle / "data").mkdir(parents=True)
+            (bundle / "geometry").mkdir()
+            (bundle / "geometry/test_shapes.py").write_text("def test_area(): pass\n", encoding="utf-8")
+            tests_23 = "import unittest\nclass T(unittest.TestCase):\n" + "".join(
+                f"    def test_case_{i}(self): pass\n" for i in range(23)
+            )
+            (bundle / "scorer" / "test_scorer.py").write_text(tests_23, encoding="utf-8")
+            (bundle / "scorer" / "run.py").write_text("print('ok')\n", encoding="utf-8")
+            (bundle / "data" / "ex.json").write_text("{}\n", encoding="utf-8")
+            (bundle / "README.md").write_text(
+                "# Bundle\n1/1 geometry tests passed\n"
+                "```bash\n"
+                "python3 -B -m unittest discover -s scorer -p \"test_*.py\" -v\n"
+                "python3 -B scorer/run.py data/ex.json\n"
+                "```\n"
+                "- `scorer/test_scorer.py`: regression tests (`23/23` passing).\n",
+                encoding="utf-8",
+            )
+
+            p_ok = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--anon-bundle", str(bundle), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stderr or p_ok.stdout)
+            self.assertEqual(json.loads(p_ok.stdout)["summary"]["FAIL"], 0)
+
+            # Fault injection: add a 24th test method (Round-16 drift 23/23 vs 24), break a README path, and add nested .tar.gz with host path
+            (bundle / "scorer" / "test_scorer.py").write_text(
+                tests_23 + "    def test_case_23(self): pass\n",
+                encoding="utf-8",
+            )
+            (bundle / "README.md").write_text(
+                "# Bundle\n2/2 geometry tests passed\npython3 -B scorer/missing_script.py data/missing.json\n"
+                "- `scorer/test_scorer.py`: (`23/23` tests).\n",
+                encoding="utf-8",
+            )
+            nested_tar = bundle / "data" / "nested.tar.gz"
+            with tarfile.open(nested_tar, "w:gz") as tf:
+                payload = ("path = '/Us" + "ers/leaked/project/a.py'\n").encode("utf-8")
+                ti = tarfile.TarInfo("inner/leak.txt")
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+
+            p_bad = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--anon-bundle", str(bundle), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_bad.returncode, 1)
+            hit_rules = {f["rule"] for f in json.loads(p_bad.stdout)["findings"]}
+            self.assertIn("ANON.TEST_COUNT_DRIFT", hit_rules)
+            self.assertTrue(any("geometry" in f["message"] for f in json.loads(p_bad.stdout)["findings"]
+                                if f["rule"] == "ANON.TEST_COUNT_DRIFT"))
+            self.assertIn("ANON.README_PATH_MISSING", hit_rules)
+            self.assertIn("ANON.HOST_PATH", hit_rules)
+
+    def test_check_figure_scripts_ast_linter(self) -> None:
+        """Verify Gap 3: FIG.HARDCODED_DIR, FIG.CROSS_ARM_TEXT, FIG.BYTECACHE, and escape hatches."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bad_py = tdir / "make_fig_bad.py"
+            bad_py.write_text(
+                "import subprocess, sys\n"
+                "def plot(ax, eta_f4, ord_f3):\n"
+                "    ax.text(0.1, 0.2, 'fwd')\n"
+                "    lbl = f'$F_4$ {eta_f4:.3f}; ord {100 * ord_f3:.1f}%'\n"
+                "    lbl2 = f'$F_4$ score {ord_f3:.2f}'\n"
+                "    subprocess.run([sys.executable, 'helper.py'])\n"
+                "    return lbl, lbl2\n",
+                encoding="utf-8",
+            )
+            p_bad = subprocess.run(
+                [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(bad_py), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_bad.returncode, 1)
+            rep_bad = json.loads(p_bad.stdout)
+            rules_bad = [f["rule"] for f in rep_bad["findings"]]
+            self.assertIn("FIG.HARDCODED_DIR", rules_bad)
+            self.assertGreaterEqual(rules_bad.count("FIG.CROSS_ARM_TEXT"), 2)
+            self.assertIn("FIG.BYTECACHE", rules_bad)
+
+            good_py = tdir / "make_fig_good.py"
+            good_py.write_text(
+                "import subprocess, sys\n"
+                "def plot(ax, arm_f4, eta_f3, eta_f4, dir_tag):\n"
+                "    ax.text(0.1, 0.2, dir_tag)\n"
+                "    ax.set_title('Panel (fwd)')  # figlint: allow-direction-literal\n"
+                "    lbl = f\"$F_4$ {arm_f4['eta']:.3f}; ord {100 * arm_f4['ord']:.1f}%\"\n"
+                "    delta = f'Delta {eta_f3 - eta_f4:+.2f}'\n"
+                "    both = f'$F_3$={eta_f3:.2f}, $F_4$={eta_f4:.2f}'\n"
+                "    subprocess.run([sys.executable, '-B', 'helper.py'])\n"
+                "    return lbl, delta, both\n",
+                encoding="utf-8",
+            )
+            p_ok = subprocess.run(
+                [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(good_py), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout)
+            self.assertTrue(json.loads(p_ok.stdout)["ok"])
+
+    @unittest.skipUnless(
+        shutil.which("typst") and shutil.which("uv") and shutil.which("latexmk") and shutil.which("pdflatex"),
+        "Requires typst, uv, latexmk, and pdflatex for figcheck --manuscript and VIS.TINY_TEXT tests",
+    )
+    def test_figcheck_manuscript_autoscale_and_pdf_tiny_text(self) -> None:
+        """Verify Gap 2: figcheck --manuscript automatic scale extraction and VIS.TINY_TEXT in latex_pdf_preflight."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            figs = tdir / "figures"
+            figs.mkdir()
+
+            # Build a 486pt vector PDF with 6.7pt text (passes at 1.0x, fails at 0.92x -> 6.16pt < 6.5pt)
+            border_typ = figs / "border.typ"
+            border_typ.write_text(
+                '#set page(width: 486pt, height: 80pt, margin: 8pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 6.7pt)\n'
+                'Vector label that shrinks below 6.5pt when included at 0.92 textwidth\n',
+                encoding="utf-8",
+            )
+            subprocess.run(["typst", "compile", str(border_typ), str(figs / "border.pdf")], check=True, timeout=30)
+
+            # Build a 486pt vector PDF with 8.0pt text (passes even at 0.85x -> 6.8pt >= 6.5pt)
+            clean_typ = figs / "clean.typ"
+            clean_typ.write_text(
+                '#set page(width: 486pt, height: 80pt, margin: 8pt)\n'
+                '#set text(font: ("Arial", "Helvetica"), size: 8.0pt)\n'
+                'Comfortable label that remains legible when scaled to 0.85 textwidth\n',
+                encoding="utf-8",
+            )
+            subprocess.run(["typst", "compile", str(clean_typ), str(figs / "clean.pdf")], check=True, timeout=30)
+
+            ms_fail = tdir / "ms_fail.tex"
+            ms_fail.write_text(
+                "\\begin{figure*}\n"
+                "  \\includegraphics[width=0.92\\textwidth]{figures/border.pdf}\n"
+                "\\end{figure*}\n",
+                encoding="utf-8",
+            )
+            p_mf = subprocess.run(
+                ["uv", "run", "--no-project", "--with", "pymupdf", "python", "-B", str(FIGCHECK_SCRIPT), "--manuscript", str(ms_fail), "--venue", "icml", "--json"],
+                capture_output=True, text=True, timeout=45,
+            )
+            self.assertEqual(p_mf.returncode, 1, p_mf.stdout)
+            rep_mf = json.loads(p_mf.stdout)
+            self.assertAlmostEqual(rep_mf["figures_audited"][0]["computed_scale"], 0.92, places=2)
+            self.assertGreaterEqual(rep_mf["total_errors"], 1)
+
+            ms_ok = tdir / "ms_ok.tex"
+            ms_ok.write_text(
+                "\\begin{figure*}\n"
+                "  \\resizebox{0.85\\textwidth}{!}{\\includegraphics{figures/clean.pdf}}\n"
+                "\\end{figure*}\n",
+                encoding="utf-8",
+            )
+            p_mo = subprocess.run(
+                ["uv", "run", "--no-project", "--with", "pymupdf", "python", "-B", str(FIGCHECK_SCRIPT), "--manuscript", str(ms_ok), "--venue", "icml", "--json"],
+                capture_output=True, text=True, timeout=45,
+            )
+            self.assertEqual(p_mo.returncode, 0, p_mo.stdout)
+            rep_mo = json.loads(p_mo.stdout)
+            self.assertAlmostEqual(rep_mo["figures_audited"][0]["computed_scale"], 0.85, places=2)
+            self.assertEqual(rep_mo["total_errors"], 0)
+
+            for venue, width in (("neurips", 396), ("cvpr", 495), ("iclr", 396), ("ieee", 515.5)):
+                with self.subTest(venue=venue):
+                    cmd = p_mo.args.copy()
+                    cmd[cmd.index("icml")] = venue
+                    cmd.extend(["--floor", "5.0"])
+                    run = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+                    self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
+                    figure = json.loads(run.stdout)["figures_audited"][0]
+                    self.assertAlmostEqual(figure["computed_scale"], 0.85 * width / 486, places=3)
+
+            # Verify VIS.TINY_TEXT in latex_pdf_preflight when embedding an over-shrunk vector figure (~3.8pt)
+            tiny_dir = tdir / "tiny_ms"
+            tiny_dir.mkdir()
+            shutil.copy2(figs / "border.pdf", tiny_dir / "border.pdf")
+            tiny_tex = tiny_dir / "main.tex"
+            tiny_tex.write_text(
+                "\\documentclass{article}\n"
+                "\\usepackage[margin=1in]{geometry}\n"
+                "\\usepackage{graphicx}\n"
+                "\\begin{document}\n"
+                "\\section{Results}\n"
+                "\\includegraphics[width=0.55\\textwidth]{border.pdf}\n"
+                "\\end{document}\n",
+                encoding="utf-8",
+            )
+            p_tt = subprocess.run(
+                [
+                    "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                    "python", "-B", str(LATEX_PREFLIGHT_SCRIPT), str(tiny_tex), "--json",
+                ],
+                capture_output=True, text=True, timeout=90,
+            )
+            self.assertEqual(p_tt.returncode, 1, p_tt.stderr or p_tt.stdout)
+            rep_tt = json.loads(p_tt.stdout)
+            self.assertIn("VIS.TINY_TEXT", {f["rule"] for f in rep_tt["findings"]})
+
+    def test_round1_adversarial_regressions(self) -> None:
+        """Regression suite covering every Round 1 Carbon + Astra adversarial counterexample."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+
+            # 1. C4 + M15 + M16 + M17 + M18 + M19: Duplicate ZIP member, corrupt/truncated archives,
+            #    wrapper dir with dir entry, escaping symlink, .npz magic archive, missing suite, ./missing.py
+            tex_c = tdir / "main_c.tex"
+            tex_c.write_text(
+                "\\begin{abstract}\nClean.\n\\end{abstract}\n"
+                "\\section{S}\n%\\begin{verbatim}\nEm-dash leak \u2014 here.\n"
+                "See \\href{https://example.com/a%20b}{demo} and https://github.com/real/repo.\n"
+                "Running \\texttt{python3 -B -m unittest discover -s scorer -p \"test\\_*.py\" -v} (99/99 passing).\n"
+                "Partial 1/2 runner tests passed \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+            # Duplicate ZIP member: leak in first entry, clean in second -> MUST FAIL ANON.BUNDLE + ANON.HOST_PATH
+            dup_zip = tdir / "dup.zip"
+            with zipfile.ZipFile(dup_zip, "w") as zf:
+                zf.writestr("root/", "")
+                zf.writestr("root/x.txt", ("/Us" + "ers/alice/secret.py").encode("utf-8"))
+                zf.writestr("root/x.txt", b"clean second copy")
+                zf.writestr("root/README.md", "python3 ./missing.py\n[Doc](missing_doc.md)\n")
+                zf.writestr("root/runner/test_r.py", "def test_a(): pass\ndef test_b(): pass\n")
+            p_dup = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_c), "--bib", str(bib), "--anonymous", "--anon-bundle", str(dup_zip), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_dup.returncode, 1)
+            rep_dup = json.loads(p_dup.stdout)
+            rules_dup = {f["rule"] for f in rep_dup["findings"]}
+            self.assertIn("F.2", rules_dup, "Commented \\begin{verbatim} must not hide em-dash")
+            self.assertIn("ANON.URL", rules_dup, "\\href{%20} must not truncate line before GitHub URL")
+            self.assertIn("ANON.BUNDLE", rules_dup, "Duplicate ZIP member must fail")
+            self.assertIn("ANON.HOST_PATH", rules_dup, "Leak in first duplicate ZIP member must be scanned")
+            self.assertIn("ANON.README_PATH_MISSING", rules_dup, "Wrapper root/ must not disable README checks")
+            self.assertIn("ANON.TEST_COUNT_DRIFT", rules_dup, "Missing claimed suite scorer must fail")
+            # Legitimate partial 1/2 runner tests when 2 methods exist must NOT trigger drift for runner
+            runner_drifts = [f for f in rep_dup["findings"] if f["rule"] == "ANON.TEST_COUNT_DRIFT" and "runner" in f["message"]]
+            self.assertEqual(runner_drifts, [])
+
+            # Corrupt ZIP + truncated .tar.gz + magic .npz zip leak -> ALL must fail closed
+            bad_zip = tdir / "corrupt.zip"
+            bad_zip.write_bytes(b"PK\x03\x04corrupted_not_valid_zip")
+            bad_tgz = tdir / "trunc.tar.gz"
+            bad_tgz.write_bytes(b"\x1f\x8b\x08\x00truncated_gzip")
+            npz_outer = tdir / "with_npz.zip"
+            inner_buf = io.BytesIO()
+            with zipfile.ZipFile(inner_buf, "w") as izf:
+                izf.writestr("meta.txt", b"C:\\Users\\Alice Smith\\data.npy")
+            with zipfile.ZipFile(npz_outer, "w") as ozf:
+                ozf.writestr("weights.npz", inner_buf.getvalue())
+                ozf.writestr("sub\\.git\\config", b"ok")
+            for bpath, exp_rule in ((bad_zip, "ANON.BUNDLE"), (bad_tgz, "ANON.BUNDLE"), (npz_outer, "ANON.HOST_PATH")):
+                pb = subprocess.run(
+                    [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_c), "--bib", str(bib), "--anon-bundle", str(bpath), "--json"],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(pb.returncode, 1, bpath)
+                rh = {f["rule"] for f in json.loads(pb.stdout)["findings"]}
+                self.assertIn(exp_rule, rh, (bpath, rh))
+                if bpath == npz_outer:
+                    self.assertIn("ANON.CACHE", rh)
+
+            # 2. M11 + M12 + M13 + Carbon #6/#7: vacuous schema/regex, reassigned const, comment-only snippet,
+            #    bad tolerances (bool/str/null), large int precision, EOL % continuation
+            tex_p = tdir / "main_p.tex"
+            tex_p.write_text(
+                "\\begin{abstract}\nClean.\n\\end{abstract}\n"
+                "\\section{M}\nSplit token $|T_k|%\n{>}5$ \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+            py_m = tdir / "mod.py"
+            py_m.write_text(
+                "NUM = 2\nNUM += 5\nBIG = 9007199254740992\nSET_V = {2, 10}\n"
+                "def f(x):\n    return abs(x) >= 2  # abs(x) > 2\n",
+                encoding="utf-8",
+            )
+            bad_proto = tdir / "bad_proto.json"
+            bad_proto.write_text(
+                json.dumps(
+                    {
+                        "schema": "v99",
+                        "checks": [
+                            {"name": "vac", "must_contain_regex": ".*"},
+                            {"name": "eol_split", "must_not_contain": "|T_k|{>}5"},
+                        ],
+                        "code_bindings": [
+                            {"name": "reassigned", "file": "mod.py", "ast_const": "NUM", "equals": 2},
+                            {"name": "bad_tol", "file": "mod.py", "ast_const": "BIG", "equals": 100, "rel_tol": True},
+                            {"name": "null_tol", "file": "mod.py", "ast_const": "BIG", "equals": 9007199254740993, "abs_tol": None},
+                            {"name": "big_int", "file": "mod.py", "ast_const": "BIG", "equals": 9007199254740993, "rel_tol": 0.0, "abs_tol": 0.0},
+                            {"name": "comment_only", "file": "mod.py", "must_contain": "abs(x) > 2"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pp = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_p), "--bib", str(bib), "--protocol-spec", str(bad_proto), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(pp.returncode, 1)
+            pf_list = json.loads(pp.stdout)["findings"]
+            pf_rules = [f["rule"] for f in pf_list]
+            self.assertIn("PROTO.SCHEMA", pf_rules)
+            self.assertIn("PROTO.MISMATCH", pf_rules, "EOL % token split must still match must_not_contain")
+            self.assertGreaterEqual(pf_rules.count("PROTO.CODE_DRIFT"), 3, pf_list)
+
+            # Set order-independent equality + exact pass
+            ok_set_spec = tdir / "ok_set.json"
+            ok_set_spec.write_text(
+                json.dumps(
+                    {
+                        "schema": "protocol-spec-v1",
+                        "code_bindings": [
+                            {"name": "set_ok", "file": "mod.py", "ast_const": "SET_V", "equals": [10, 2]},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            pv = subprocess.run(
+                [sys.executable, "-B", str(EXTRACT_PROTO_SCRIPT), "--verify", str(ok_set_spec)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(pv.returncode, 0, pv.stdout)
+            self.assertTrue(json.loads(pv.stdout)["ok"])
+
+            # Vacuous standalone --verify (only file, no assertion) MUST FAIL
+            vac_bind = tdir / "vac_bind.json"
+            vac_bind.write_text(json.dumps({"schema": "protocol-spec-v1", "code_bindings": [{"file": "mod.py"}]}), encoding="utf-8")
+            pvv = subprocess.run(
+                [sys.executable, "-B", str(EXTRACT_PROTO_SCRIPT), "--verify", str(vac_bind)],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(pvv.returncode, 1)
+
+            # 3. M22 + M23 + N1 + Carbon #11: check_figure_scripts adversarial cases
+            adv_fig = tdir / "adv_fig.py"
+            adv_fig.write_text(
+                "import subprocess as sp\n"
+                "def unused():\n"
+                "    import os\n"
+                "    os.environ['PYTHONDONTWRITEBYTECODE'] = '1'\n"
+                "def plot(ax, eta_f3, eta_f4, data):\n"
+                "    a = f'F3 {eta_f4:.2f} F4 {eta_f3:.2f}'\n"
+                "    b = f\"F4 {data.get('ord_f3'):.2f}\"\n"
+                "    ax.plot([0, 1], [0, 1], label='fwd')\n"
+                "    ax.set_xticklabels(['rev', 'fwd'])\n"
+                "    sp.run(['python', 'helper.py', '-B'])\n"
+                "    sp.run(args=['uv', 'run', 'python', 'helper.py'])\n"
+                "    return a, b\n",
+                encoding="utf-8",
+            )
+            p_af = subprocess.run(
+                [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(adv_fig), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_af.returncode, 1)
+            af_rules = [f["rule"] for f in json.loads(p_af.stdout)["findings"]]
+            self.assertGreaterEqual(af_rules.count("FIG.CROSS_ARM_TEXT"), 2, af_rules)
+            self.assertGreaterEqual(af_rules.count("FIG.HARDCODED_DIR"), 2, af_rules)
+            self.assertGreaterEqual(af_rules.count("FIG.BYTECACHE"), 2, af_rules)
+
+            # Clean script with print/assert, Rev. 2, Macro F1, python -IB -> MUST PASS
+            clean_fig = tdir / "clean_fig.py"
+            clean_fig.write_text(
+                "import subprocess\n"
+                "def plot(ax, eta_f3, eta_f4, f1_score, score_arm_a):\n"
+                "    print(f'{eta_f3} {eta_f4}')\n"
+                "    assert True, f'{eta_f3} vs {eta_f4}'\n"
+                "    ax.set_title('Rev. 2 Benchmark')\n"
+                "    lbl = f'Macro F1: {f1_score:.2f} ({score_arm_a:.2f})'\n"
+                "    subprocess.run(['python3', '-IB', 'helper.py'])\n"
+                "    return lbl\n",
+                encoding="utf-8",
+            )
+            p_cf = subprocess.run(
+                [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(clean_fig), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(p_cf.returncode, 0, p_cf.stdout)
+
+            # 4. M20 + M21: figcheck --manuscript (braced width, minipage \textwidth, \scalebox, multi-image \resizebox)
+            #    and VIS.TINY_TEXT (isolated 4pt X / 0 / fwd beside 10pt text)
+            if shutil.which("uv"):
+                p_geom = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                        "python", "-B", "-c",
+                        (
+                            "import importlib.util, json, pathlib, sys, pymupdf\n"
+                            f"sys.path.insert(0, {str(REPO_ROOT / 'academic-figures' / 'scripts')!r})\n"
+                            "import figcheck\n"
+                            f"td = pathlib.Path({str(tdir)!r})\n"
+                            "doc = pymupdf.open(); pg = doc.new_page(width=234, height=100)\n"
+                            "pg.insert_text((10, 40), 'Legible', fontsize=10, fontname='helv')\n"
+                            "pdf_p = td / 'unit.pdf'; doc.save(pdf_p); doc.close()\n"
+                            "tex_f = td / 'scales.tex'\n"
+                            "tex_f.write_text("
+                            "'\\\\includegraphics[width={.5\\\\linewidth}]{unit.pdf}\\n'"
+                            "'\\\\begin{minipage}{0.5\\\\columnwidth}\\\\includegraphics[width=\\\\textwidth]{unit.pdf}\\\\end{minipage}\\n'"
+                            "'\\\\scalebox{0.3}{\\\\includegraphics{unit.pdf}}\\n'"
+                            "'\\\\resizebox{\\\\columnwidth}{!}{\\\\includegraphics{unit.pdf}\\\\includegraphics{unit.pdf}}\\n'"
+                            "'\\\\begin{verbatim}\\\\includegraphics{ghost.pdf}\\\\end{verbatim}\\n')\n"
+                            "rep = figcheck.audit_manuscript_figures(tex_f, col_width=234.0, text_width=486.0)\n"
+                            "scales = [f['computed_scale'] for f in rep['figures_audited']]\n"
+                            # Test VIS.TINY_TEXT on isolated 4pt 'X', '0', and 4pt 'fwd' beside unrelated 10pt text
+                            f"spec = importlib.util.spec_from_file_location('lpp', {str(LATEX_PREFLIGHT_SCRIPT)!r})\n"
+                            "lpp = importlib.util.module_from_spec(spec); sys.modules['lpp'] = lpp; spec.loader.exec_module(lpp)\n"
+                            "d2 = pymupdf.open(); p2 = d2.new_page(width=300, height=200)\n"
+                            "p2.insert_text((20, 40), 'X', fontsize=4.0, fontname='helv')\n"
+                            "p2.insert_text((20, 80), '0', fontsize=4.0, fontname='helv')\n"
+                            "p2.insert_text((20, 120), 'Normal', fontsize=10.0, fontname='helv')\n"
+                            "p2.insert_text((62, 120), 'fwd', fontsize=4.0, fontname='helv')\n"
+                            "hf, hw = lpp._tiny_rendered_text_samples(p2, min_font_pt=5.5)\n"
+                            "d2.close()\n"
+                            "print(json.dumps({'scales': scales, 'missing': len(rep['missing_figures']), 'tiny_fail': [t for _, t in hf]}))\n"
+                        ),
+                    ],
+                    capture_output=True, text=True, timeout=45,
+                )
+                self.assertEqual(p_geom.returncode, 0, p_geom.stderr or p_geom.stdout)
+                rg = json.loads(p_geom.stdout.strip().splitlines()[-1])
+                self.assertEqual(rg["missing"], 0, rg)
+                self.assertEqual(len(rg["scales"]), 5, rg)
+                self.assertAlmostEqual(rg["scales"][0], 0.5, places=2)
+                self.assertAlmostEqual(rg["scales"][1], 0.5, places=2)
+                self.assertAlmostEqual(rg["scales"][2], 0.3, places=2)
+                self.assertAlmostEqual(rg["scales"][3], 0.5, places=2)
+                self.assertAlmostEqual(rg["scales"][4], 0.5, places=2)
+                self.assertIn("X", rg["tiny_fail"])
+                self.assertIn("0", rg["tiny_fail"])
+                self.assertIn("fwd", rg["tiny_fail"])
+
+    def test_round2_adversarial_regressions(self) -> None:
+        """Isolated regression tests for every Round 2 Carbon + Astra finding (C5, M11-M25, N1-N5)."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+
+            # 1. C5: ZIP archive comment leak, non-empty directory payload, ZIP symlink, canonical duplicate dir/x vs dir/./x
+            tex_ok = tdir / "clean.tex"
+            tex_ok.write_text("\\begin{abstract}\nClean.\n\\end{abstract}\n\\section{S}\nClean \\citep{a2026}.\n", encoding="utf-8")
+
+            z_comment = tdir / "comment.zip"
+            with zipfile.ZipFile(z_comment, "w") as zf:
+                zf.comment = b"built by /Us" + b"ers/alice/proj"
+                zf.writestr("a.txt", b"ok")
+            p_zc = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_comment), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(p_zc.stdout)["findings"]})
+
+            z_dirpay = tdir / "dirpay.zip"
+            with zipfile.ZipFile(z_dirpay, "w") as zf:
+                zf.writestr("d/", b"/Us" + b"ers/alice/secret")
+            p_zd = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_dirpay), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            rules_zd = {f["rule"] for f in json.loads(p_zd.stdout)["findings"]}
+            self.assertIn("ANON.BUNDLE", rules_zd)
+            self.assertIn("ANON.HOST_PATH", rules_zd)
+
+            z_sym = tdir / "sym.zip"
+            with zipfile.ZipFile(z_sym, "w") as zf:
+                zi = zipfile.ZipInfo("link.txt")
+                zi.external_attr = (0o120777 << 16)
+                zf.writestr(zi, b"../../private")
+                zi2 = zipfile.ZipInfo("local_link.txt")
+                zi2.external_attr = (0o120777 << 16)
+                zf.writestr(zi2, b"target.txt")
+            p_zs = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_sym), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            zs_rules = {f["rule"] for f in json.loads(p_zs.stdout)["findings"]}
+            self.assertIn("ANON.HOST_PATH", zs_rules)
+            self.assertIn("ANON.BUNDLE", zs_rules)
+
+            z_cdup = tdir / "cdup.zip"
+            with zipfile.ZipFile(z_cdup, "w") as zf:
+                zf.writestr("dir/x.txt", b"a")
+                zf.writestr("dir/./x.txt", b"b")
+            p_zcd = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_cdup), "--json"],
+                capture_output=True, text=True, timeout=30,
+            )
+            self.assertIn("ANON.BUNDLE", {f["rule"] for f in json.loads(p_zcd.stdout)["findings"]})
+
+            # 2. M15: Absolute ZIP path terminates cleanly instead of infinite loop
+            z_abs = tdir / "abs.zip"
+            with zipfile.ZipFile(z_abs, "w") as zf:
+                zf.writestr("/Us" + "ers/alice/private.py", b"x = 1\n")
+            p_zabs = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_abs), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_zabs.returncode, 1)
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(p_zabs.stdout)["findings"]})
+
+            # 3. M17: Magic-byte gzip-tar stored as data.bin, truncated gzip trailer, UTF-8 host path
+            import gzip
+            import tarfile
+            tar_buf = io.BytesIO()
+            with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+                ti = tarfile.TarInfo("leak.txt")
+                payload = ("/Us" + "ers/王/a.py").encode("utf-8")
+                ti.size = len(payload)
+                tf.addfile(ti, io.BytesIO(payload))
+            gz_bytes = gzip.compress(tar_buf.getvalue())
+            z_magic = tdir / "magic.zip"
+            with zipfile.ZipFile(z_magic, "w") as zf:
+                zf.writestr("data.bin", gz_bytes)
+            p_zm = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_magic), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(p_zm.stdout)["findings"]})
+
+            z_trunc_gz = tdir / "trunc_gz.zip"
+            clean_tar = io.BytesIO()
+            with tarfile.open(fileobj=clean_tar, mode="w") as tf:
+                ti = tarfile.TarInfo("ok.txt")
+                ti.size = 2
+                tf.addfile(ti, io.BytesIO(b"ok"))
+            trunc_tgz = gzip.compress(clean_tar.getvalue())[:-8]
+            with zipfile.ZipFile(z_trunc_gz, "w") as zf:
+                zf.writestr("clean.tgz", trunc_tgz)
+            p_ztg = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_trunc_gz), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertIn("ANON.BUNDLE", {f["rule"] for f in json.loads(p_ztg.stdout)["findings"]})
+
+            # 4. M18 + M19: Multiple READMEs, `./missing.json` arg, `[Doc](missing.md#sec)`, README suite claim
+            z_rm = tdir / "multi_readme.zip"
+            with zipfile.ZipFile(z_rm, "w") as zf:
+                zf.writestr("src/README.md", "python3 run.py ./missing.json\n[Doc](missing.md#section)\n99/99 scorer tests passed\n")
+                zf.writestr("src/run.py", "print(1)\n")
+                zf.writestr("other/README.md", "python3 missing2.py\n")
+            p_rm = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_rm), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            rm_findings = json.loads(p_rm.stdout)["findings"]
+            rm_msgs = "\n".join(f["message"] for f in rm_findings)
+            self.assertIn("missing.json", rm_msgs)
+            self.assertIn("missing.md", rm_msgs)
+            self.assertIn("missing2.py", rm_msgs)
+            self.assertIn("ANON.TEST_COUNT_DRIFT", {f["rule"] for f in rm_findings})
+
+            # 5. M11-M14 + M20 + N3 + N5: Same-line verbatim prose, \input {sec}, zero-width regex,
+            #    mutable alias/reverse, docstring-only code snippet, exact int/float/OverflowError, ReDoS, _AstSetValue
+            sec_inc = tdir / "sec.tex"
+            sec_inc.write_text("Included em-dash \u2014 leak.\n", encoding="utf-8")
+            tex_v = tdir / "verb_inc.tex"
+            tex_v.write_text(
+                "\\begin{abstract}\nClean.\n\\end{abstract}\n"
+                "\\section{S}\nBefore \u2014 \\begin{verbatim}ok\\end{verbatim}\n"
+                "\\input {sec}\n"
+                "Ref \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+            p_vi = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_v), "--bib", str(bib), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            vi_f = [f for f in json.loads(p_vi.stdout)["findings"] if f["rule"] == "F.2"]
+            self.assertEqual(len(vi_f), 2, vi_f)
+
+            py_m2 = tdir / "mod2.py"
+            py_m2.write_text(
+                '"""x > 2"""\n'
+                "L1 = [1, 2]\nL1.reverse()\n"
+                "L2 = [1]\nalias = L2\nalias.append(2)\n"
+                "BIG1 = 1000000000000\n"
+                "BIG2 = 9007199254740993\n"
+                "MAP = {'a': {1, 2}}\n"
+                "def f(x):\n    return x >= 2\n",
+                encoding="utf-8",
+            )
+            # N5: extract_protocol_bindings handles nested sets cleanly
+            p_ext = subprocess.run(
+                [sys.executable, "-B", str(EXTRACT_PROTO_SCRIPT), str(py_m2)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_ext.returncode, 0, p_ext.stderr or p_ext.stdout)
+            self.assertIn("MAP", {b["ast_const"] for b in json.loads(p_ext.stdout)["code_bindings"]})
+
+            # Individual isolated protocol checks (M11-M14)
+            proto_cases = [
+                ("zero_width", {"schema": "protocol-spec-v2", "checks": [{"name": "zw", "must_contain_regex": "(?=.)"}]}, "PROTO.MISSING"),
+                ("no_schema", {"checks": [{"name": "ok", "must_contain": "Clean"}]}, "PROTO.SCHEMA"),
+                ("redos_alt", {"schema": "protocol-spec-v2", "checks": [{"name": "rd", "must_contain_regex": "(a|aa)+$"}]}, "PROTO.SCHEMA"),
+                ("reverse_mut", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "r", "file": "mod2.py", "ast_const": "L1", "equals": [1, 2]}]}, "PROTO.CODE_DRIFT"),
+                ("alias_mut", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "a", "file": "mod2.py", "ast_const": "L2", "equals": [1]}]}, "PROTO.CODE_DRIFT"),
+                ("docstring_only", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "d", "file": "mod2.py", "must_contain": "x > 2"}]}, "PROTO.CODE_DRIFT"),
+                ("exact_int", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "i", "file": "mod2.py", "ast_const": "BIG1", "equals": 1000000000001}]}, "PROTO.CODE_DRIFT"),
+                ("mixed_exact", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "m", "file": "mod2.py", "ast_const": "BIG2", "equals": 9007199254740992.0, "exact": True}]}, "PROTO.CODE_DRIFT"),
+                ("huge_tol", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "h", "file": "mod2.py", "ast_const": "BIG1", "equals": 1000000000000, "rel_tol": 10**400}]}, "PROTO.SCHEMA"),
+            ]
+            for name, obj, exp_rule in proto_cases:
+                sp_f = tdir / f"proto_{name}.json"
+                sp_f.write_text(json.dumps(obj), encoding="utf-8")
+                pr = subprocess.run(
+                    [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--protocol-spec", str(sp_f), "--json"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(pr.returncode, 1, (name, pr.stdout))
+                self.assertIn(exp_rule, {f["rule"] for f in json.loads(pr.stdout)["findings"]}, (name, pr.stdout))
+
+            # 6. M23 + M24 + N1: check_figure_scripts isolated regressions
+            fig_cases = [
+                ("standalone_rev", "def f(ax):\n    ax.set_title('rev')\n", "FIG.HARDCODED_DIR", 1),
+                ("set_xticks", "def f(ax):\n    ax.set_xticks([0], labels=['fwd'])\n", "FIG.HARDCODED_DIR", 1),
+                ("reordered_bad", "def f(ax, eta_f3, eta_f4):\n    ax.text(0, 0, 'F3 {1} F4 {0}'.format(eta_f3, eta_f4))\n", "FIG.CROSS_ARM_TEXT", 1),
+                ("reordered_ok", "def f(ax, eta_f3, eta_f4):\n    ax.text(0, 0, 'F3 {1} F4 {0}'.format(eta_f4, eta_f3))\n", None, 0),
+                ("shell_late_b", "import subprocess\nsubprocess.run('python helper.py -B', shell=True)\n", "FIG.BYTECACHE", 1),
+                ("env_cleared", "import os, subprocess\nos.environ['PYTHONDONTWRITEBYTECODE']='1'\nsubprocess.run(['python', 'helper.py'], env={})\n", "FIG.BYTECACHE", 1),
+                ("isolated_i", "import subprocess\nsubprocess.run(['python', '-I', 'helper.py'], env={'PYTHONDONTWRITEBYTECODE': '1'})\n", "FIG.BYTECACHE", 1),
+                ("debug_print", "def f(eta_f3, eta_f4):\n    debug_msg = f'{eta_f3} {eta_f4}'\n    print(debug_msg)\n", None, 0),
+            ]
+            for name, code, exp_rule, exp_rc in fig_cases:
+                fp = tdir / f"fig_{name}.py"
+                fp.write_text(code, encoding="utf-8")
+                pf = subprocess.run(
+                    [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(fp), "--json"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(pf.returncode, exp_rc, (name, pf.stdout))
+                if exp_rule:
+                    self.assertIn(exp_rule, {f["rule"] for f in json.loads(pf.stdout)["findings"]}, (name, pf.stdout))
+
+            # 7. M21 + M22 + N2: figcheck inside-out transforms, totalheight, dim macro, same-baseline 4pt fwd at (53, 60)
+            if shutil.which("uv"):
+                p_g2 = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                        "python", "-B", "-c",
+                        (
+                            "import importlib.util, json, pathlib, sys, time, pymupdf\n"
+                            f"sys.path.insert(0, {str(REPO_ROOT / 'academic-figures' / 'scripts')!r})\n"
+                            "import figcheck\n"
+                            f"td = pathlib.Path({str(tdir)!r})\n"
+                            "doc = pymupdf.open(); pg = doc.new_page(width=234, height=100)\n"
+                            "pg.insert_text((10, 40), 'Legible', fontsize=10, fontname='helv')\n"
+                            "pdf_p = td / 'u2.pdf'; doc.save(pdf_p); doc.close()\n"
+                            "tex_f = td / 's2.tex'\n"
+                            "tex_f.write_text("
+                            "'\\\\newcommand{\\\\myw}{0.4\\\\linewidth}\\n'"
+                            "'\\\\scalebox{.5}{\\\\resizebox{\\\\columnwidth}{!}{\\\\includegraphics{u2.pdf}}}\\n'"
+                            "'\\\\resizebox{\\\\columnwidth}{!}{\\\\scalebox{.5}{\\\\includegraphics{u2.pdf}}}\\n'"
+                            "'\\\\begin{minipage}{\\\\myw}\\\\includegraphics[width=\\\\linewidth]{u2.pdf}\\\\end{minipage}\\n'"
+                            "'\\\\includegraphics[totalheight=40bp]{u2.pdf}\\n')\n"
+                            "rep = figcheck.audit_manuscript_figures(tex_f, col_width=234.0, text_width=486.0)\n"
+                            "scales = [round(f['computed_scale'], 3) for f in rep['figures_audited']]\n"
+                            # M22: exact (53, 60) and (55, 60) same-baseline 4pt fwd beside 10pt Normal at (20, 60) in BOTH validators!
+                            f"spec = importlib.util.spec_from_file_location('lpp', {str(LATEX_PREFLIGHT_SCRIPT)!r})\n"
+                            "lpp = importlib.util.module_from_spec(spec); sys.modules['lpp'] = lpp; spec.loader.exec_module(lpp)\n"
+                            "d2 = pymupdf.open(); p2 = d2.new_page(width=300, height=200)\n"
+                            "p2.insert_text((20, 60), 'Normal', fontsize=10.0, fontname='helv')\n"
+                            "p2.insert_text((53, 60), 'fwd', fontsize=4.0, fontname='helv')\n"
+                            "p2.insert_text((20, 90), 'Normal', fontsize=10.0, fontname='helv')\n"
+                            "p2.insert_text((55, 90), 'rev', fontsize=4.0, fontname='helv')\n"
+                            "hf, _ = lpp._tiny_rendered_text_samples(p2, min_font_pt=5.5)\n"
+                            "d2_path = td / 'm22.pdf'; d2.save(d2_path); d2.close()\n"
+                            "_, _, fc_findings = figcheck.check(d2_path)\n"
+                            "fc_msgs = [m for sev, cat, m in fc_findings if sev == 'ERROR' and cat == 'type']\n"
+                            # N2: 400 reverse-ordered small spans stay fast (<300ms)
+                            "d3 = pymupdf.open(); p3 = d3.new_page(width=2000, height=100)\n"
+                            "p3.insert_text((10, 50), 'Base', fontsize=10.0, fontname='helv')\n"
+                            "for k in range(400, 0, -1):\n"
+                            "    p3.insert_text((35 + k * 2.5, 53), 'a', fontsize=4.5, fontname='helv')\n"
+                            "t0 = time.perf_counter(); lpp._tiny_rendered_text_samples(p3, min_font_pt=5.5); dt_ms = (time.perf_counter() - t0) * 1000\n"
+                            "d3.close()\n"
+                            "print(json.dumps({'scales': scales, 'lpp_fail': [t for _, t in hf], 'fc_type_errs': fc_msgs, 'dt_ms': round(dt_ms, 1)}))\n"
+                        ),
+                    ],
+                    capture_output=True, text=True, timeout=45,
+                )
+                self.assertEqual(p_g2.returncode, 0, p_g2.stderr or p_g2.stdout)
+                rg2 = json.loads(p_g2.stdout.strip().splitlines()[-1])
+                self.assertEqual(rg2["scales"], [0.5, 1.0, 0.4, 0.4], rg2)
+                self.assertIn("fwd", rg2["lpp_fail"], rg2)
+                self.assertIn("rev", rg2["lpp_fail"], rg2)
+                self.assertTrue(any("fwd" in m for m in rg2["fc_type_errs"]), rg2)
+                self.assertTrue(any("rev" in m for m in rg2["fc_type_errs"]), rg2)
+                self.assertLess(rg2["dt_ms"], 300.0, rg2)
+
+                # M25 + M31: strict page-limit boundary (repeated running header ignored; short concluding line counted; Appendix sentence ignored)
+                p_m25 = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                        "python", "-B", "-c",
+                        (
+                            f"import importlib.util, json, sys\n"
+                            f"spec = importlib.util.spec_from_file_location('lpp', {str(LATEX_PREFLIGHT_SCRIPT)!r})\n"
+                            "lpp = importlib.util.module_from_spec(spec); sys.modules['lpp'] = lpp; spec.loader.exec_module(lpp)\n"
+                            "body = ['Paper Running Header\\nAppendix A shows the proof.\\nBody text paragraph.' * 2] + ['Paper Running Header\\nBody text paragraph.'] * 7\n"
+                            "p9_overflow = '440\\n441\\nPaper Running Header\\nA final line\\nReferences\\n[1] Ref.'\n"
+                            "p9_clean = '440\\n441\\nPaper Running Header\\nImpact Statement\\nBroader impact.\\nReferences\\n[1] Ref.'\n"
+                            "print(json.dumps({'overflow': lpp._detect_endmatter_page(body + [p9_overflow]), 'clean': lpp._detect_endmatter_page(body + [p9_clean])}))\n"
+                        ),
+                    ],
+                    capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(p_m25.returncode, 0, p_m25.stderr or p_m25.stdout)
+                r_m25 = json.loads(p_m25.stdout.strip().splitlines()[-1])
+                self.assertEqual(r_m25["overflow"], [9, 9], r_m25)
+                self.assertEqual(r_m25["clean"], [9, 8], r_m25)
+
+    def test_round3_adversarial_regressions(self) -> None:
+        """Isolated regressions for every Round 3 Astra + Carbon finding (C6, C11, M14-M35, N1-N6)."""
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+            tex_ok = tdir / "clean.tex"
+            tex_ok.write_text("\\begin{abstract}\nClean.\n\\end{abstract}\n\\section{S}\nClean \\citep{a2026}.\n", encoding="utf-8")
+
+            # 1. C6 + M26 + M27: Raw TeX comment host path, % inside inline lstlisting, non-anchored anonymous-draft URL
+            tex_leaks = tdir / "leaks.tex"
+            tex_leaks.write_text(
+                "% built by /Us" + "ers/alice/secret\n"
+                "\\begin{abstract}\nClean.\n\\end{abstract}\n"
+                "\\section{S}\n\\begin{lstlisting}x % 2\\end{lstlisting} https://github.com/alice/anonymous-draft TODO \\citep{a2026}.\n",
+                encoding="utf-8",
+            )
+            p_lk = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_leaks), "--bib", str(bib), "--anonymous", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            lk_rules = {f["rule"] for f in json.loads(p_lk.stdout)["findings"]}
+            self.assertIn("ANON.HOST_PATH", lk_rules)
+            self.assertIn("ANON.URL", lk_rules)
+            self.assertIn("PLACEHOLDER", lk_rules)
+
+            # 2. C11 + M16 + M17 + M18: ZIP extra field, ZIP trailing bytes, UTF-16LE host path, prefixed ZIP,
+            #    TAR PAX comment, TAR trailing bytes, TAR canonical duplicate, ZIP dir/file conflict, 4500-digit README
+            z_extra = tdir / "extra.zip"
+            with zipfile.ZipFile(z_extra, "w") as zf:
+                zi = zipfile.ZipInfo("a.txt")
+                zi.extra = b"\xef\xbe\x16\x00/Us" + b"ers/alice/secret.py"
+                zf.writestr(zi, b"ok")
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_extra), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            z_trail = tdir / "trail.zip"
+            with zipfile.ZipFile(z_trail, "w") as zf:
+                zf.writestr("a.txt", b"ok")
+            z_trail.write_bytes(z_trail.read_bytes() + b"/Us" + b"ers/alice/tail.py")
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_trail), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            z_u16 = tdir / "utf16.zip"
+            with zipfile.ZipFile(z_u16, "w") as zf:
+                zf.writestr("w.bin", ("/Us" + "ers/alice/win.py").encode("utf-16-le"))
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_u16), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            inner_z = io.BytesIO()
+            with zipfile.ZipFile(inner_z, "w") as izf:
+                izf.writestr("p.txt", b"/Us" + b"ers/alice/pref.py")
+            z_pref = tdir / "pref.zip"
+            with zipfile.ZipFile(z_pref, "w") as ozf:
+                ozf.writestr("x.bin", b"HEADER1234" + inner_z.getvalue())
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_pref), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            t_pax = tdir / "pax.tar"
+            with tarfile.open(t_pax, "w", format=tarfile.PAX_FORMAT) as tf:
+                ti = tarfile.TarInfo("a.txt")
+                ti.size = 2
+                ti.pax_headers = {"comment": "/Us" + "ers/alice/pax.py"}
+                tf.addfile(ti, io.BytesIO(b"ok"))
+            self.assertIn("ANON.HOST_PATH", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(t_pax), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            t_dup = tdir / "dup.tar"
+            with tarfile.open(t_dup, "w") as tf:
+                for nm, body in (("README.md", b"python3 missing.py\n"), ("./README.md", b"ok\n")):
+                    ti = tarfile.TarInfo(nm)
+                    ti.size = len(body)
+                    tf.addfile(ti, io.BytesIO(body))
+            self.assertIn("ANON.BUNDLE", {f["rule"] for f in json.loads(subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(t_dup), "--json"],
+                capture_output=True, text=True, timeout=15,
+            ).stdout)["findings"]})
+
+            z_huge_num = tdir / "huge_num.zip"
+            with zipfile.ZipFile(z_huge_num, "w") as zf:
+                zf.writestr("README.md", f"{'9' * 4500}/{'9' * 4500} scorer tests passed\n")
+            p_hn = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--anon-bundle", str(z_huge_num), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_hn.returncode, 1)
+            self.assertIn("ANON.TEST_COUNT_DRIFT", {f["rule"] for f in json.loads(p_hn.stdout)["findings"]})
+
+            # 3. M20-M24 + N2 + N3: protocol edge cases (tex code_binding, (?!) forbidden, NUM.pop, nested subscript, note="x > 2",
+            #    non-finite 1e999, -0.0 vs 0 exact, ^(a+_?)+$ ReDoS, ^(?:ab|ac)+$ allowed, read-only alias allowed)
+            py_m3 = tdir / "mod3.py"
+            py_m3.write_text(
+                "A = [1]\nremoved = A.pop()\n"
+                "B = [[1]]\nB[0].append(2)\n"
+                "C = [1, 2]\nalias_c = C\n"
+                "INF = 1e999\n"
+                "NEGZ = -0.0\n"
+                "SET_BOOL = {1, True}\n"
+                "def f(x):\n    note = 'x > 2'\n    return x >= 2\n",
+                encoding="utf-8",
+            )
+            for name, spec_obj, exp_rc, exp_rule in (
+                ("tex_binding", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "t", "file": "clean.tex", "must_contain": "Clean"}]}, 1, "PROTO.SCHEMA"),
+                ("imp_forbid", {"schema": "protocol-spec-v2", "checks": [{"name": "f", "must_not_contain_regex": "(?!)"}]}, 1, "PROTO.SCHEMA"),
+                ("pop_mut", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "p", "file": "mod3.py", "ast_const": "A", "equals": [1]}]}, 1, "PROTO.CODE_DRIFT"),
+                ("sub_mut", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "s", "file": "mod3.py", "ast_const": "B", "equals": [[1]]}]}, 1, "PROTO.CODE_DRIFT"),
+                ("alias_ok", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "c", "file": "mod3.py", "ast_const": "C", "equals": [1, 2]}]}, 0, None),
+                ("note_str", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "n", "file": "mod3.py", "must_contain": "x > 2"}]}, 1, "PROTO.CODE_DRIFT"),
+                ("nonfinite", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "i", "file": "mod3.py", "ast_const": "INF", "equals": 0}]}, 1, "PROTO.CODE_DRIFT"),
+                ("negz_exact", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "z", "file": "mod3.py", "ast_const": "NEGZ", "equals": 0, "exact": True}]}, 1, "PROTO.CODE_DRIFT"),
+                ("set_bool", {"schema": "protocol-spec-v2", "code_bindings": [{"name": "sb", "file": "mod3.py", "ast_const": "SET_BOOL", "equals": [1]}]}, 0, None),
+                ("redos_opt", {"schema": "protocol-spec-v2", "checks": [{"name": "r", "must_contain_regex": "^(a+_?)+$"}]}, 1, "PROTO.SCHEMA"),
+                ("lin_alt_ok", {"schema": "protocol-spec-v2", "checks": [{"name": "l", "must_contain_regex": "(?:Clean|Clot)+"}]}, 0, None),
+            ):
+                sf = tdir / f"p3_{name}.json"
+                sf.write_text(json.dumps(spec_obj), encoding="utf-8")
+                pr = subprocess.run(
+                    [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_ok), "--bib", str(bib), "--protocol-spec", str(sf), "--json"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(pr.returncode, exp_rc, (name, pr.stdout))
+                if exp_rule:
+                    self.assertIn(exp_rule, {f["rule"] for f in json.loads(pr.stdout)["findings"]}, (name, pr.stdout))
+
+            # 4. M33 + M34 + N6: check_figure_scripts Round 3 regressions
+            for name, code, exp_rc, exp_rule in (
+                ("generic_arm", "def f(value_q12):\n    return f'Q9 {value_q12}'\n", 1, "FIG.CROSS_ARM_TEXT"),
+                ("generic_dir", "def f(ax):\n    ax.set_title('north_to_south')\n", 1, "FIG.HARDCODED_DIR"),
+                ("legend_rev", "def f(ax):\n    ax.legend(['rev'])\n", 1, "FIG.HARDCODED_DIR"),
+                ("concat_fwd", "def f(ax):\n    ax.text(0, 0, 'f' + 'wd')\n", 1, "FIG.HARDCODED_DIR"),
+                ("fmt_sub", "def f(ax, m):\n    ax.text(0, 0, 'F3 {m[f4]}'.format(m=m))\n", 1, "FIG.CROSS_ARM_TEXT"),
+                ("py_minus_E", "import subprocess\nsubprocess.run(['python', '-E', 'h.py'], env={'PYTHONDONTWRITEBYTECODE': '1'})\n", 1, "FIG.BYTECACHE"),
+                ("cmd_str_var", "import subprocess\ncmd = 'python h.py'\nsubprocess.run(cmd, shell=True)\n", 1, "FIG.BYTECACHE"),
+                ("shell_second", "import subprocess\nsubprocess.run('python -B ok.py && python bad.py', shell=True)\n", 1, "FIG.BYTECACHE"),
+                ("cmd_remove_b", "import subprocess\ncmd = ['python', '-B', 'app.py']\ncmd.remove('-B')\nsubprocess.run(cmd)\n", 1, "FIG.BYTECACHE"),
+                ("warn_bytes", "import subprocess\nsubprocess.run(['python', '-WBytesWarning', 'app.py'])\n", 1, "FIG.BYTECACHE"),
+                ("diag_helper", "def helper(eta_f3, eta_f4):\n    return f'{eta_f3} {eta_f4}'\nprint(helper(1, 2))\n", 0, None),
+            ):
+                fp = tdir / f"f3_{name}.py"
+                fp.write_text(code, encoding="utf-8")
+                pf = subprocess.run(
+                    [sys.executable, "-B", str(CHECK_FIG_SCRIPTS), str(fp), "--json"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(pf.returncode, exp_rc, (name, pf.stdout))
+                if exp_rule:
+                    self.assertIn(exp_rule, {f["rule"] for f in json.loads(pf.stdout)["findings"]}, (name, pf.stdout))
+
+            # 5. M29 + M30 + M32: figcheck stacked height, unequal rows, nested resizebox, angle=90, trim, \dimexpr error, longindependentlabel
+            if shutil.which("uv"):
+                p_g3 = subprocess.run(
+                    [
+                        "uv", "run", "--no-project", "--with", "pymupdf", "--with", "pillow",
+                        "python", "-B", "-c",
+                        (
+                            "import importlib.util, json, pathlib, sys, pymupdf\n"
+                            f"sys.path.insert(0, {str(REPO_ROOT / 'academic-figures' / 'scripts')!r})\n"
+                            "import figcheck\n"
+                            f"td = pathlib.Path({str(tdir)!r})\n"
+                            "d = pymupdf.open(); p = d.new_page(width=234, height=100)\n"
+                            "p.insert_text((10, 40), 'Legible', fontsize=7.5, fontname='helv')\n"
+                            "u234 = td / 'u234.pdf'; d.save(u234); d.close()\n"
+                            "d2 = pymupdf.open(); p2 = d2.new_page(width=117, height=100)\n"
+                            "p2.insert_text((10, 40), 'Legible', fontsize=7.5, fontname='helv')\n"
+                            "u117 = td / 'u117.pdf'; d2.save(u117); d2.close()\n"
+                            "t_stack = td / 'stack.tex'\n"
+                            "t_stack.write_text('\\\\resizebox{!}{100bp}{\\\\includegraphics{u234.pdf}\\\\\\\\\\\\includegraphics{u234.pdf}}\\n')\n"
+                            "r_stack = figcheck.audit_manuscript_figures(t_stack, col_width=234.0, text_width=486.0)\n"
+                            "t_rows = td / 'rows.tex'\n"
+                            "t_rows.write_text('\\\\resizebox{234bp}{!}{\\\\includegraphics{u234.pdf}\\\\\\\\\\\\includegraphics{u117.pdf}}\\n')\n"
+                            "r_rows = figcheck.audit_manuscript_figures(t_rows, col_width=234.0, text_width=486.0)\n"
+                            "t_nest = td / 'nest.tex'\n"
+                            "t_nest.write_text('\\\\resizebox{234bp}{!}{\\\\resizebox{468bp}{!}{\\\\includegraphics{u234.pdf}}\\\\includegraphics{u234.pdf}}\\n')\n"
+                            "r_nest = figcheck.audit_manuscript_figures(t_nest, col_width=234.0, text_width=486.0)\n"
+                            "t_opts = td / 'opts.tex'\n"
+                            "t_opts.write_text("
+                            "'\\\\includegraphics[angle=90,width=100bp]{u234.pdf}\\n'"
+                            "'\\\\includegraphics[width=117bp,trim=58.5bp 0 58.5bp 0,clip]{u234.pdf}\\n'"
+                            "'\\\\includegraphics[trim=58.5bp 0bp 58.5bp 0bp,clip,width=117bp]{u234.pdf}\\n'"
+                            "'\\\\includegraphics[width=117bp]{u234.pdf}\\n'"
+                            "'\\\\includegraphics[width=\\\\dimexpr\\\\linewidth/2\\\\relax]{u234.pdf}\\n')\n"
+                            "r_opts = figcheck.audit_manuscript_figures(t_opts, col_width=234.0, text_width=486.0)\n"
+                            f"spec = importlib.util.spec_from_file_location('lpp', {str(LATEX_PREFLIGHT_SCRIPT)!r})\n"
+                            "lpp = importlib.util.module_from_spec(spec); sys.modules['lpp'] = lpp; spec.loader.exec_module(lpp)\n"
+                            "dt = pymupdf.open(); pt = dt.new_page(width=300, height=200)\n"
+                            "pt.insert_text((20, 60), 'Normal', fontsize=10.0, fontname='helv')\n"
+                            "pt.insert_text((53, 57), 'fwd', fontsize=4.0, fontname='helv')\n"
+                            "pt.insert_text((20, 90), 'Normal', fontsize=10.0, fontname='helv')\n"
+                            "pt.insert_text((53, 87), 'longindependentlabel', fontsize=4.0, fontname='helv')\n"
+                            "hf, _ = lpp._tiny_rendered_text_samples(pt, min_font_pt=5.5)\n"
+                            "dt.close()\n"
+                            "print(json.dumps({"
+                            "'stack': [round(f['computed_scale'], 3) for f in r_stack['figures_audited']],"
+                            "'rows': [round(f['computed_scale'], 3) for f in r_rows['figures_audited']],"
+                            "'nest': [round(f['computed_scale'], 3) for f in r_nest['figures_audited']],"
+                            "'opts_scales': [round(f['computed_scale'], 3) for f in r_opts['figures_audited'][:4]],"
+                            "'opts_errs': [e['message'] for e in r_opts['figures_audited'][-1]['findings'] if e['group']=='scale'],"
+                            "'tiny_m32': [t for _, t in hf]"
+                            "}))\n"
+                        ),
+                    ],
+                    capture_output=True, text=True, timeout=45,
+                )
+                self.assertEqual(p_g3.returncode, 0, p_g3.stderr or p_g3.stdout)
+                rg3 = json.loads(p_g3.stdout.strip().splitlines()[-1])
+                self.assertEqual(rg3["stack"], [0.5, 0.5], rg3)
+                self.assertEqual(rg3["rows"], [1.0, 1.0], rg3)
+                self.assertAlmostEqual(rg3["nest"][0], 0.667, places=2)
+                self.assertAlmostEqual(rg3["nest"][1], 0.333, places=2)
+                # Rotation gives 100 bp width. Either trim order leaves 117 bp.
+                # Only the untrimmed 234 bp control scales down by half.
+                self.assertEqual(rg3["opts_scales"], [1.0, 1.0, 1.0, 0.5], rg3)
+                self.assertTrue(any("unresolved width" in msg for msg in rg3["opts_errs"]), rg3)
+                self.assertIn("fwd", rg3["tiny_m32"], rg3)
+                self.assertIn("longindependentlabel", rg3["tiny_m32"], rg3)
 
 
 if __name__ == "__main__":

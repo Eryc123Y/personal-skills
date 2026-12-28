@@ -3,7 +3,7 @@ name: academic-figures
 description: >-
   Publication-grade vector figures, front-door teasers, standalone LaTeX TikZ
   or Typst schematics, Matplotlib data plots, qualitative grids, and LaTeX
-  tables for ML/CV/3D papers (1:1 venue-pt PDF, pure-black-ink discipline, and
+  tables for research papers (1:1 venue-pt PDF, pure-black-ink discipline, and
   deterministic anti-UI-slop figcheck audit). Use for all formal manuscripts;
   use research-visuals for report PNGs and d2-diagram for software architecture.
 ---
@@ -31,7 +31,8 @@ Before writing plotting or diagram code, lock these six items:
 1. **Pure-black-ink discipline (`ERROR ink` in `figcheck.py`):** Reserve chromatic accents strictly for **data bars, curves, markers, and at most 1-2 active module fills**. Keep **`>= 95%` of all text labels, equations, group names, arrows, brackets, and axes pure black (`#000000` / `#111827`)** or neutral gray (`#475569`), with white `#FFFFFF` allowed only inside dark filled blocks. Multi-colored blue/orange/green text labels are rejected by `figcheck.py`.
 2. **Zero web/Notion UI chrome (`ERROR slop` in `figcheck.py`):** **Never** draw `border-left` colored vertical callout stripes next to text, colored sidebar group brackets `[`, closed gray dashboard cards, axis-free web progress-bar gauges, middle-dot (`·`) headers, drop shadows, cartoon icons, or baked-in `Figure 1:` captions. Use **only** positive academic primitives: `0.7 pt` black-bordered white nodes (or unboxed black text) and plain black row-group labels with subtle `0.5 pt` neutral horizontal dividers.
 3. **Typography & `1.0x` column width:** Use **Arial / Helvetica** paired with sans-serif math (`stixsans` in Matplotlib, `newtxsf` in `pdflatex` TikZ) at exact venue width (`icml`: `234 / 486 pt`; `cvpr`/`iccv`: `234 / 495 pt`; `neurips`/`iclr`: `396 pt`), `>= 6.5 pt` base labels (`>= 4.5 pt` natural `0.70` optical scripts), and zero Type 3 fonts or raw `.svg` LaTeX embeds.
-4. **Scientific honesty, metric-visual parity & programmatic data-key binding:** Load all numbers, direction tags (`small_to_wide` -> `fwd`, `wide_to_small` -> `rev`), and per-arm readouts programmatically from verified `JSON`/`CSV` objects (never hardcode `"fwd"`/`"rev"` strings or interpolate `<arm_A>` labels with `<arm_B>` metric variables) and verify printed decimals via `figcheck.py --data`. Every displayed scalar/depth map must apply the exact mathematical invariance of its reported metric, architecture diagrams must verify exact hooked PyTorch module names and assign neutral symmetric styling to non-dominant branches, and any figure scaled in LaTeX (`width=0.92\textwidth`) must pass `figcheck.py --scale 0.92 --floor 6.5`.
+4. **Data and labels.** Derive values, directions and labels from verified data. Bind each label and its values to the same record. Use `figcheck.py --data` to verify displayed decimals. Put paper-specific mappings and metric definitions in the paper's optional `protocol_spec.json`. Verify model diagrams against the actual implementation and keep comparisons visually symmetric.
+
 
 ## Route Selection (Progressive Disclosure)
 
@@ -48,11 +49,14 @@ Read **only** the reference matching your figure type:
 
 1. **Palette Audit:** `python3 -B <skill-dir>/scripts/palette_audit.py --color "#0072B2" --color "#D55E00"`.
 2. **Render Vector PDF + High-DPI PNG** via `paperfig.py`, `tikz_preflight.py`, `typst_preflight.py`, or `printpage.py`.
-3. **Deterministic Print, Ink & Anti-Slop Audit (`figcheck.py`):**
+3. **Deterministic Print, Ink, Scale & Script AST Audit (`figcheck.py` + `check_figure_scripts.py`):**
    ```bash
-   uv run --no-project --with pymupdf python <skill-dir>/scripts/figcheck.py fig.pdf --venue icml-double --floor 6.5 --data results.json
+   uv run --no-project --with pymupdf python -B <skill-dir>/scripts/figcheck.py fig.pdf --venue icml-double --floor 6.5 --data results.json
+   uv run --no-project --with pymupdf python -B <skill-dir>/scripts/figcheck.py --manuscript main.tex --venue icml
+   python3 -B <skill-dir>/scripts/check_figure_scripts.py figures/
    ```
-   Fix every `ERROR` (`page`, `fonts`, `ink`, `slop`, `type`, `collisions`) and resolve all `WARN` items (`jargon`, `density`, `canvas`, `strokes`, `provenance`).
+   Choose the manuscript venue (e.g. `icml`, `neurips`, `cvpr`, `iclr` or `ieee`). The parser uses the trimmed graphic width before applying ordered size and rotation options. Checkpoint 4 accepts zero figures and skips script lint when there are no Python figure scripts. Use Typst preflight for `.typ` sources.
+   Fix every `ERROR` (`page`, `fonts`, `ink`, `slop`, `type`, `collisions`, `FIG.HARDCODED_DIR`, `FIG.CROSS_ARM_TEXT`, `FIG.BYTECACHE`) and resolve all `WARN` items (`jargon`, `density`, `canvas`, `strokes`, `scale`, `provenance`).
 4. **3-Pass Visual Critic Loop:** Inspect the rendered `.png` (`Components -> Arrows -> Text`) against [references/critic-checklist.md](references/critic-checklist.md) inside `paper-illustrator`.
 
 ## Deliverables Contract

@@ -34,6 +34,7 @@ import argparse
 import collections
 import decimal
 import json
+import math
 import pathlib
 import re
 import sys
@@ -63,6 +64,32 @@ VENUE_WIDTHS_PT: dict[str, float] = {
     "acm-single": 239.76,
     "acm-double": 504.0,
 }
+
+# (column_width_bp, text_width_bp) presets for --manuscript mode (PyMuPDF measures in bp = 1/72 in)
+VENUE_MANUSCRIPT_SLOTS_PT: dict[str, tuple[float, float]] = {
+    "icml": (234.0, 486.0),
+    "cvpr": (234.0, 495.0),
+    "iccv": (234.0, 495.0),
+    "eccv": (345.83, 345.83),
+    "neurips": (396.0, 396.0),
+    "iclr": (396.0, 396.0),
+    "ieee": (252.0, 515.5),
+    "acm": (239.76, 504.0),
+}
+DEFAULT_TEXT_HEIGHT_PT = 648.0
+TEX_INPUT_RE = re.compile(r"\\(?:input|include)\s*\{([^}]+)\}")
+TEX_GRAPHICSPATH_RE = re.compile(r"\\graphicspath\s*\{((?:\{[^{}]*\}\s*)+)\}")
+TEX_DIM_UNIT_BP: dict[str, float] = {
+    "bp": 1.0,
+    "pt": 72.0 / 72.27,
+    "in": 72.0,
+    "cm": 72.0 / 2.54,
+    "mm": 72.0 / 25.4,
+}
+TEX_DIM_RE = re.compile(
+    r"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))?\s*(?:\\(textwidth|columnwidth|linewidth|hsize|textheight)|(bp|pt|in|cm|mm))\s*$"
+)
+RASTER_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".gif"})
 
 SUBSET_PREFIX_RE = re.compile(r"^[A-Z]{6}\+")
 STYLE_SUFFIX_RE = re.compile(
@@ -170,7 +197,11 @@ def _is_optical_script(
     floor: float,
     script_floor: float,
 ) -> bool:
-    """Return True if sp is a short sub/superscript sitting immediately beside a >=floor base glyph."""
+    """Return True if sp is a short sub/superscript sitting immediately beside a >=floor base glyph.
+
+    Compares true baseline origins (`origin`) and writing direction (`dir`) so same-baseline
+    tiny labels (e.g. 4 pt `fwd` beside 10 pt `Normal`) are never misclassified as scripts.
+    """
     sz = float(sp["size"])
     if sz < script_floor - 0.05 or sz >= floor - 0.05:
         return False
@@ -178,20 +209,44 @@ def _is_optical_script(
     if not (1 <= len(txt) <= 4) or any(ch.isspace() for ch in txt):
         return False
     sx0, sy0, sx1, sy1 = sp["bbox"]
-    sy_mid = 0.5 * (sy0 + sy1)
+    sdir = sp.get("dir", (1.0, 0.0))
+    sorig = sp.get("origin") or (sx0, sy1)
+    sox, soy = float(sorig[0]), float(sorig[1])
+    s_horiz = abs(float(sdir[0])) >= abs(float(sdir[1]))
+    s_font = str(sp.get("font") or "")
+    is_math_font = bool(re.search(r"(?:CMMI|CMSY|CMEX|CMR[5-8]|STIX|Math|Symbol|NimbusRom)", s_font, re.I))
+
     for parent in all_spans:
         if parent is sp:
             continue
         psz = float(parent["size"])
         if psz < floor - 0.05 or psz < sz * 1.15:
             continue
+        pdir = parent.get("dir", (1.0, 0.0))
+        if abs(float(sdir[0]) - float(pdir[0])) > 0.25 or abs(float(sdir[1]) - float(pdir[1])) > 0.25:
+            continue
         px0, py0, px1, py1 = parent["bbox"]
-        ph = max(4.0, py1 - py0)
-        horiz_right = -2.0 <= (sx0 - px1) <= 4.5
-        horiz_left = -2.0 <= (px0 - sx1) <= 3.0
-        vert_near = (py0 - 0.45 * ph) <= sy_mid <= (py1 + 0.45 * ph)
-        if (horiz_right or horiz_left) and vert_near:
-            return True
+        porig = parent.get("origin") or (px0, py1)
+        pox, poy = float(porig[0]), float(porig[1])
+        if s_horiz:
+            ph = max(4.0, py1 - py0)
+            horiz_right = -1.5 <= (sx0 - px1) <= 4.5
+            horiz_left = -1.5 <= (px0 - sx1) <= 3.0
+            if not (horiz_right or horiz_left):
+                continue
+            vert_overlap = (sy1 >= py0 - 0.20 * ph) and (sy0 <= py1 + 0.20 * ph)
+            if not vert_overlap:
+                continue
+            is_sub = (soy > poy + 0.08 * ph) and (sy1 <= py1 + 0.55 * ph)
+            is_sup = (soy < poy - 0.18 * ph) and (sy0 >= py0 - 0.55 * ph)
+            if is_sub or is_sup or (is_math_font and abs(soy - poy) >= 0.04 * ph):
+                return True
+        else:
+            pw = max(4.0, px1 - px0)
+            vert_adj = (-1.5 <= (py0 - sy1) <= 4.5) or (-1.5 <= (sy0 - py1) <= 4.5)
+            horiz_overlap = (sx1 >= px0 - 0.20 * pw) and (sx0 <= px1 + 0.20 * pw)
+            if vert_adj and horiz_overlap and abs(sox - pox) >= 0.08 * pw:
+                return True
     return False
 
 
@@ -430,8 +485,9 @@ def check(
                 f"internal code/file identifier(s) in figure labels: {preview} (translate to reader terms)",
             ))
 
+        eff_W = W * scale
         eff_max_words = (
-            (SINGLE_COL_MAX_WORDS if W <= 270.0 else DOUBLE_COL_MAX_WORDS)
+            (SINGLE_COL_MAX_WORDS if eff_W <= 270.0 else DOUBLE_COL_MAX_WORDS)
             if max_words is None
             else max_words
         )
@@ -439,7 +495,7 @@ def check(
             found.add((
                 "WARN",
                 "density",
-                f"{word_count} words exceeds {eff_max_words}-word budget for {W:.0f} pt width; prune clutter",
+                f"{word_count} words exceeds {eff_max_words}-word budget for {eff_W:.0f} pt rendered width; prune clutter",
             ))
 
         boxes = [(ink_box(sp), sp) for sp in spans]
@@ -483,7 +539,7 @@ def check(
             if d.get("fill") is not None and 1.5 <= r.width <= 12 and 1.5 <= r.height <= 12:
                 marks.append(r)
             if d.get("color") is not None and d.get("width"):
-                sw = round(float(d["width"]), 2)
+                sw = round(float(d["width"]) * scale, 2)
                 widths[sw] += 1
                 items = d["items"]
                 segs += [(it[1], it[2]) for it in items if it[0] == "l"]
@@ -605,15 +661,1002 @@ def check(
     return meta, facts, sorted_findings
 
 
+def _strip_tex_comment(line: str) -> str:
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if line[i] == "\\":
+            if line.startswith("\\url", i) and (i + 4 == n or not line[i + 4].isalpha()):
+                g = _read_braced(line, i + 4)
+                if g:
+                    out.append(line[i : g[1]])
+                    i = g[1]
+                    continue
+            if line.startswith("\\href", i) and (i + 5 == n or not line[i + 5].isalpha()):
+                g = _read_braced(line, i + 5)
+                if g:
+                    out.append(line[i : g[1]])
+                    i = g[1]
+                    continue
+        if line[i] == "%":
+            bs = 0
+            j = i - 1
+            while j >= 0 and line[j] == "\\":
+                bs += 1
+                j -= 1
+            if bs % 2 == 0:
+                break
+        out.append(line[i])
+        i += 1
+    return "".join(out)
+
+
+def _strip_inactive_tex_blocks(lines: list[str]) -> list[str]:
+    """Blank out verbatim/lstlisting/minted/comment environments and \\iffalse...\\fi inactive branches (preserving active \\else and handling multiple \\iffalse per line, N4 + M26)."""
+    out: list[str] = []
+    in_env = ""
+    iffalse_stack: list[list[Any]] = []  # each frame: [is_inactive: bool, nested_if_depth: int]
+    for raw_ln in lines:
+        if in_env:
+            em = re.search(r"\\end\{" + re.escape(in_env) + r"\}", raw_ln)
+            if not em:
+                out.append("")
+                continue
+            in_env = ""
+            raw_tail = raw_ln[em.end() :]
+        else:
+            raw_tail = raw_ln
+
+        kept_parts: list[str] = []
+        pos_v = 0
+        while pos_v < len(raw_tail):
+            sub = raw_tail[pos_v:]
+            c_clean = _strip_tex_comment(sub)
+            comment_rel = len(c_clean) if len(c_clean) < len(sub) else -1
+            bm = re.search(r"\\begin\{(verbatim|lstlisting|minted|comment)\}", sub)
+            if bm is None or (comment_rel >= 0 and comment_rel < bm.start()):
+                kept_parts.append(c_clean)
+                break
+            kept_parts.append(sub[: bm.start()])
+            env_name = bm.group(1)
+            after_b = pos_v + bm.end()
+            em = re.search(r"\\end\{" + re.escape(env_name) + r"\}", raw_tail[after_b:])
+            if em:
+                pos_v = after_b + em.end()
+            else:
+                in_env = env_name
+                break
+        ln = "".join(kept_parts)
+
+        cur_out: list[str] = []
+        pos = 0
+        for m in re.finditer(r"\\(iffalse|if[a-zA-Z]+|else|fi)\b", ln):
+            tok = m.group(1)
+            active = not any(frame[0] for frame in iffalse_stack)
+            if active:
+                cur_out.append(ln[pos : m.start()])
+            if tok == "iffalse":
+                if not iffalse_stack or not iffalse_stack[-1][0]:
+                    iffalse_stack.append([True, 0])
+                else:
+                    iffalse_stack[-1][1] += 1
+            elif tok.startswith("if"):
+                if iffalse_stack and iffalse_stack[-1][0]:
+                    iffalse_stack[-1][1] += 1
+                else:
+                    if not iffalse_stack:
+                        cur_out.append(m.group(0))
+                    else:
+                        iffalse_stack.append([False, 0])
+            elif tok == "else":
+                if iffalse_stack:
+                    if iffalse_stack[-1][1] == 0:
+                        iffalse_stack[-1][0] = not iffalse_stack[-1][0]
+                else:
+                    cur_out.append(m.group(0))
+            elif tok == "fi":
+                if iffalse_stack:
+                    if iffalse_stack[-1][1] > 0:
+                        iffalse_stack[-1][1] -= 1
+                    else:
+                        iffalse_stack.pop()
+                else:
+                    cur_out.append(m.group(0))
+            pos = m.end()
+        if not any(frame[0] for frame in iffalse_stack):
+            cur_out.append(ln[pos:])
+        out.append("".join(cur_out))
+    return out
+
+
+TEX_DIM_MACRO_DEF_RE = re.compile(
+    r"\\(?:newcommand|renewcommand|providecommand)\*?\{\\([A-Za-z@]+)\}\s*(?:\[0\])?\s*\{([^{}]*)\}"
+    r"|\\def\\([A-Za-z@]+)\s*\{([^{}]*)\}"
+    r"|\\setlength\s*\{\\([A-Za-z@]+)\}\s*\{([^{}]*)\}"
+)
+
+
+def _eval_tex_dim_pt(
+    expr: str,
+    *,
+    col_width: float,
+    text_width: float,
+    line_width: float,
+    text_height: float,
+    dim_macros: dict[str, str] | None = None,
+) -> float | None:
+    s = expr.strip()
+    if dim_macros:
+        for _ in range(4):
+            changed = False
+            for mname, mval in dim_macros.items():
+                if "\\" + mname in s:
+                    ns = re.sub(r"\\" + re.escape(mname) + r"(?:\{\}|(?![A-Za-z@]))", lambda _m, v=mval: v, s)
+                    if ns != s:
+                        s = ns.strip()
+                        changed = True
+            if not changed:
+                break
+    while len(s) >= 2 and s[0] == "{" and s[-1] == "}":
+        inner = _read_braced(s, 0)
+        if inner and inner[1] == len(s):
+            s = inner[0].strip()
+        else:
+            break
+    if not s or s == "!":
+        return None
+    m = TEX_DIM_RE.match(s)
+    if not m:
+        return None
+    coeff = float(m.group(1)) if m.group(1) not in (None, "") else 1.0
+    if coeff <= 0:
+        return None
+    macro = m.group(2)
+    unit = m.group(3)
+    if macro:
+        macro_map = {
+            "textwidth": text_width,
+            "columnwidth": col_width,
+            "linewidth": line_width,
+            "hsize": line_width,
+            "textheight": text_height,
+        }
+        return coeff * macro_map[macro]
+    if unit:
+        return coeff * TEX_DIM_UNIT_BP[unit]
+    return None
+
+
+def _read_braced(text: str, pos: int) -> tuple[str, int] | None:
+    """Read a balanced {...} group starting at or after whitespace from pos."""
+    n = len(text)
+    while pos < n and text[pos].isspace():
+        pos += 1
+    if pos >= n or text[pos] != "{":
+        return None
+    depth = 0
+    start = pos + 1
+    i = pos
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i], i + 1
+        i += 1
+    return None
+
+
+def _read_bracketed(text: str, pos: int) -> tuple[str, int] | None:
+    """Read a balanced [...] optional argument starting at or after whitespace from pos."""
+    n = len(text)
+    while pos < n and text[pos].isspace():
+        pos += 1
+    if pos >= n or text[pos] != "[":
+        return None
+    b_depth = 0
+    c_depth = 0
+    start = pos + 1
+    i = pos
+    while i < n:
+        ch = text[i]
+        if ch == "\\" and i + 1 < n:
+            i += 2
+            continue
+        if ch == "{":
+            c_depth += 1
+        elif ch == "}":
+            c_depth = max(0, c_depth - 1)
+        elif ch == "[" and c_depth == 0:
+            b_depth += 1
+        elif ch == "]" and c_depth == 0:
+            b_depth -= 1
+            if b_depth == 0:
+                return text[start:i], i + 1
+        i += 1
+    return None
+
+
+def _parse_includegraphics_opts(opts: str) -> dict[str, str]:
+    """Split comma-separated key=value options respecting nested {...} braces."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in opts:
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+
+    parsed: dict[str, str] = {}
+    for part in parts:
+        p = part.strip()
+        if not p:
+            continue
+        if "=" in p:
+            k, v = p.split("=", 1)
+            parsed[k.strip().lower()] = v.strip()
+        else:
+            parsed[p.lower()] = "true"
+    return parsed
+
+
+def _parse_includegraphics_opts_ordered(raw_opts: str) -> list[tuple[str, str]]:
+    """Parse \\includegraphics[...] preserving exact left-to-right option evaluation order (M21)."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in raw_opts:
+        if ch == "{":
+            depth += 1
+            buf.append(ch)
+        elif ch == "}":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            parts.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    ordered: list[tuple[str, str]] = []
+    for part in parts:
+        p = part.strip()
+        if not p:
+            continue
+        if "=" in p:
+            k, v = p.split("=", 1)
+            ordered.append((k.strip().lower(), v.strip()))
+        else:
+            ordered.append((p.lower(), "true"))
+    return ordered
+
+
+def _resolve_figure_path(
+    raw_ref: str,
+    tex_file: pathlib.Path,
+    main_dir: pathlib.Path,
+    graphics_dirs: list[pathlib.Path],
+) -> pathlib.Path | None:
+    ref = raw_ref.strip()
+    if not ref:
+        return None
+    search_roots = [main_dir, tex_file.parent] + graphics_dirs
+    for root in search_roots:
+        cand = root / ref
+        if cand.is_file():
+            return cand.resolve()
+        if cand.suffix == "":
+            for ext in (".pdf", ".png", ".jpg", ".jpeg"):
+                c2 = cand.with_suffix(ext)
+                if c2.is_file():
+                    return c2.resolve()
+    return None
+
+
+def _collect_graphics_dirs_and_dim_macros(main_tex: pathlib.Path) -> tuple[list[pathlib.Path], dict[str, str]]:
+    main_dir = main_tex.resolve().parent
+    seen: set[pathlib.Path] = set()
+    gdirs: list[pathlib.Path] = []
+    dim_macros: dict[str, str] = {}
+
+    def walk(p: pathlib.Path) -> None:
+        rp = p.resolve()
+        if rp in seen or not rp.is_file():
+            return
+        seen.add(rp)
+        lines = _strip_inactive_tex_blocks(rp.read_text(encoding="utf-8", errors="replace").splitlines())
+        clean_all = "\n".join(lines)
+        for gm in TEX_GRAPHICSPATH_RE.finditer(clean_all):
+            for inner in re.findall(r"\{([^{}]*)\}", gm.group(1)):
+                d = (main_dir / inner.strip()).resolve()
+                if d.is_dir() and d not in gdirs:
+                    gdirs.append(d)
+        for dm in TEX_DIM_MACRO_DEF_RE.finditer(clean_all):
+            if dm.group(1):
+                dim_macros[dm.group(1)] = dm.group(2).strip()
+            elif dm.group(3):
+                dim_macros[dm.group(3)] = dm.group(4).strip()
+            elif dm.group(5):
+                dim_macros[dm.group(5)] = dm.group(6).strip()
+        for im in re.finditer(r"\\(?:input|include)(?:\s*\{([^}]+)\}|\s+([^\s%\\{}]+))", clean_all):
+            tgt = (im.group(1) or im.group(2) or "").strip()
+            for base in (rp.parent, main_dir):
+                cand = base / tgt
+                if not cand.is_file() and cand.suffix == "":
+                    cand = cand.with_suffix(".tex")
+                if cand.is_file():
+                    walk(cand)
+                    break
+
+    walk(main_tex)
+    return gdirs, dim_macros
+
+
+def extract_manuscript_includes(
+    main_tex: pathlib.Path,
+    *,
+    col_width: float,
+    text_width: float,
+    text_height: float = DEFAULT_TEXT_HEIGHT_PT,
+) -> list[dict[str, Any]]:
+    """Extract all active \\includegraphics calls preserving inclusion-site width context & repeated \\input."""
+    main_dir = main_tex.resolve().parent
+    graphics_dirs, dim_macros = _collect_graphics_dirs_and_dim_macros(main_tex)
+    includes: list[dict[str, Any]] = []
+
+    token_re = re.compile(
+        r"\\begin\{(figure\*?|table\*?|minipage|subfigure|wrapfigure)\}"
+        r"|\\end\{(figure\*?|table\*?|minipage|subfigure|wrapfigure)\}"
+        r"|\\(?:input|include)(?:\s*\{|\s+([^\s%\\{}]+))"
+        r"|\\includegraphics\*?"
+    )
+
+    def _walk_file(
+        tf: pathlib.Path,
+        width_stack: list[tuple[str, float, float, float]],
+        outer_transforms: list[dict[str, Any]],
+        active_stack: set[pathlib.Path],
+        site_id_prefix: str,
+    ) -> None:
+        rp = tf.resolve()
+        if rp in active_stack or not rp.is_file():
+            return
+        active_stack.add(rp)
+        try:
+            raw_lines = rp.read_text(encoding="utf-8", errors="replace").splitlines()
+            clean_lines = _strip_inactive_tex_blocks(raw_lines)
+            clean_text = "\n".join(clean_lines)
+            line_starts = [0]
+            for ln in clean_lines:
+                line_starts.append(line_starts[-1] + len(ln) + 1)
+
+            def _line_of(offset: int) -> int:
+                lo, hi = 0, len(line_starts) - 1
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    if line_starts[mid] <= offset:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                return lo + 1
+
+            # Collect all \resizebox and \scalebox spans in this file
+            local_transforms: list[tuple[int, int, dict[str, Any]]] = []
+            rb_idx = 0
+            pos = 0
+            while True:
+                rm = re.search(r"\\(resizebox\*?|scalebox)", clean_text[pos:])
+                if not rm:
+                    break
+                kind = rm.group(1)
+                r_end = pos + rm.end()
+                rb_idx += 1
+                if kind.startswith("resizebox"):
+                    g_w = _read_braced(clean_text, r_end)
+                    if not g_w:
+                        pos = r_end
+                        continue
+                    g_h = _read_braced(clean_text, g_w[1])
+                    if not g_h:
+                        pos = g_w[1]
+                        continue
+                    g_body = _read_braced(clean_text, g_h[1])
+                    if not g_body:
+                        pos = g_h[1]
+                        continue
+                    local_transforms.append(
+                        (
+                            g_h[1],
+                            g_body[1],
+                            {
+                                "kind": "resizebox",
+                                "id": f"{site_id_prefix}:{rp.name}:rb{rb_idx}",
+                                "w_expr": g_w[0].strip(),
+                                "h_expr": g_h[0].strip(),
+                                "body_start": g_h[1],
+                                "span_len": g_body[1] - g_h[1],
+                            },
+                        )
+                    )
+                    pos = g_h[1]
+                else:
+                    g_sx = _read_braced(clean_text, r_end)
+                    if not g_sx:
+                        pos = r_end
+                        continue
+                    scan_sb = g_sx[1]
+                    b_sy = _read_bracketed(clean_text, scan_sb)
+                    if b_sy:
+                        sy_expr = b_sy[0].strip()
+                        scan_sb = b_sy[1]
+                    else:
+                        sy_expr = ""
+                    g_body = _read_braced(clean_text, scan_sb)
+                    if not g_body:
+                        pos = scan_sb
+                        continue
+                    local_transforms.append(
+                        (
+                            scan_sb,
+                            g_body[1],
+                            {
+                                "kind": "scalebox",
+                                "id": f"{site_id_prefix}:{rp.name}:sb{rb_idx}",
+                                "sx_expr": g_sx[0].strip(),
+                                "sy_expr": sy_expr,
+                                "body_start": scan_sb,
+                                "span_len": g_body[1] - scan_sb,
+                            },
+                        )
+                    )
+                    pos = scan_sb
+
+            def _enclosing_inside_out(offset: int, c_col: float, c_text: float, c_lw: float) -> list[dict[str, Any]]:
+                enc: list[dict[str, Any]] = []
+                for r_start, r_end, tr in local_transforms:
+                    if r_start <= offset < r_end:
+                        row_idx = 0
+                        if tr["kind"] == "resizebox":
+                            prefix_body = clean_text[r_start:offset]
+                            row_idx = len(re.findall(r"(?:\\\\|\\newline\b|\\par\b)", prefix_body))
+                        enc.append({**tr, "ctx_col": c_col, "ctx_text": c_text, "ctx_lw": c_lw, "row_idx": row_idx})
+                # Sort innermost first (smallest span_len first) so nested transforms compose inside-out!
+                enc.sort(key=lambda t: int(t.get("span_len", 0)))
+                return enc
+
+            input_counter = 0
+            for tm in token_re.finditer(clean_text):
+                tok = tm.group(0)
+                cur_col, cur_text, cur_lw = width_stack[-1][1], width_stack[-1][2], width_stack[-1][3]
+                if tm.group(1):
+                    env = tm.group(1)
+                    if env in ("figure*", "table*"):
+                        width_stack.append((env, cur_col, cur_text, cur_text))
+                    elif env in ("figure", "table"):
+                        width_stack.append((env, cur_col, cur_text, cur_col))
+                    elif env in ("minipage", "subfigure"):
+                        scan = tm.end()
+                        for _ in range(4):
+                            opt_b = _read_bracketed(clean_text, scan)
+                            if not opt_b:
+                                break
+                            scan = opt_b[1]
+                        gb = _read_braced(clean_text, scan)
+                        sub_w = _eval_tex_dim_pt(
+                            gb[0],
+                            col_width=cur_col,
+                            text_width=cur_text,
+                            line_width=cur_lw,
+                            text_height=text_height,
+                            dim_macros=dim_macros,
+                        ) if gb else None
+                        if sub_w is not None:
+                            width_stack.append((env, sub_w, sub_w, sub_w))
+                        else:
+                            width_stack.append((env, cur_col, cur_text, cur_lw))
+                    elif env == "wrapfigure":
+                        scan = tm.end()
+                        opt_l = _read_bracketed(clean_text, scan)
+                        if opt_l:
+                            scan = opt_l[1]
+                        g1 = _read_braced(clean_text, scan)
+                        scan = g1[1] if g1 else scan
+                        opt_o = _read_bracketed(clean_text, scan)
+                        if opt_o:
+                            scan = opt_o[1]
+                        g2 = _read_braced(clean_text, scan)
+                        sub_w = _eval_tex_dim_pt(
+                            g2[0],
+                            col_width=cur_col,
+                            text_width=cur_text,
+                            line_width=cur_lw,
+                            text_height=text_height,
+                            dim_macros=dim_macros,
+                        ) if g2 else None
+                        if sub_w is not None:
+                            width_stack.append((env, sub_w, sub_w, sub_w))
+                        else:
+                            width_stack.append((env, cur_col, cur_text, cur_lw))
+                elif tm.group(2):
+                    env = tm.group(2)
+                    for idx_s in range(len(width_stack) - 1, 0, -1):
+                        if width_stack[idx_s][0] == env:
+                            width_stack.pop(idx_s)
+                            break
+                elif tok.startswith("\\includegraphics"):
+                    scan = tm.end()
+                    opt_b = _read_bracketed(clean_text, scan)
+                    raw_opts = ""
+                    if opt_b:
+                        raw_opts = opt_b[0].strip()
+                        scan = opt_b[1]
+                    g_path = _read_braced(clean_text, scan)
+                    if not g_path:
+                        continue
+                    raw_ref = g_path[0].strip()
+                    enclosing_local = _enclosing_inside_out(tm.start(), cur_col, cur_text, cur_lw)
+                    resolved = _resolve_figure_path(raw_ref, rp, main_dir, graphics_dirs)
+                    includes.append(
+                        {
+                            "tex_file": str(rp),
+                            "line": _line_of(tm.start()),
+                            "raw_ref": raw_ref,
+                            "resolved_path": str(resolved) if resolved else None,
+                            "raw_opts": raw_opts,
+                            "opts": _parse_includegraphics_opts(raw_opts),
+                            "col_width_pt": cur_col,
+                            "text_width_pt": cur_text,
+                            "line_width_pt": cur_lw,
+                            "dim_macros": dim_macros,
+                            # Inside-out order: innermost local transforms first, then outer file transforms
+                            "transforms": enclosing_local + outer_transforms,
+                        }
+                    )
+                elif tok.startswith(("\\input", "\\include")):
+                    if tm.group(3):
+                        tgt = tm.group(3).strip()
+                    else:
+                        g_inc = _read_braced(clean_text, tm.end() - 1)
+                        if not g_inc:
+                            continue
+                        tgt = g_inc[0].strip()
+                    input_counter += 1
+                    enclosing_local = _enclosing_inside_out(tm.start(), cur_col, cur_text, cur_lw)
+                    for base in (rp.parent, main_dir):
+                        cand = base / tgt
+                        if not cand.is_file() and cand.suffix == "":
+                            cand = cand.with_suffix(".tex")
+                        if cand.is_file():
+                            _walk_file(
+                                cand,
+                                list(width_stack),
+                                enclosing_local + outer_transforms,
+                                active_stack,
+                                f"{site_id_prefix}/in{input_counter}",
+                            )
+                            break
+        finally:
+            active_stack.discard(rp)
+
+    _walk_file(main_tex, [("root", col_width, text_width, col_width)], [], set(), "root")
+    return includes
+
+
+def _compute_pre_transform_scales(
+    inc: dict[str, Any],
+    native_w: float,
+    native_h: float,
+    *,
+    text_height: float = DEFAULT_TEXT_HEIGHT_PT,
+) -> tuple[float, float, float, float, list[str], list[str]]:
+    """Compute (sx, sy, eff_w, eff_h, scale_errors, scale_warns) using the graphicx viewport before ordered transforms."""
+    raw_opts = str(inc.get("raw_opts") or "")
+    opts = inc["opts"]
+    ordered_opts = _parse_includegraphics_opts_ordered(raw_opts) if raw_opts else list(opts.items())
+    cw = float(inc["col_width_pt"])
+    tw_ctx = float(inc["text_width_pt"])
+    lw = float(inc["line_width_pt"])
+    dm = inc.get("dim_macros")
+    errs: list[str] = []
+    warns: list[str] = []
+
+    eff_w = native_w
+    eff_h = native_h
+    sx = 1.0
+    sy = 1.0
+    keep_aspect = opts.get("keepaspectratio", "").lower() in {"true", "1", "yes"}
+
+    # Process options sequentially in exact LaTeX graphicx order (e.g. angle before width vs width before angle!)
+    pending_scale_w: float | None = None
+    pending_scale_h: float | None = None
+
+    def _flush_wh() -> None:
+        nonlocal sx, sy, pending_scale_w, pending_scale_h
+        if pending_scale_w is not None and pending_scale_h is not None:
+            if keep_aspect:
+                s = min(pending_scale_w, pending_scale_h)
+                sx *= s
+                sy *= s
+            else:
+                sx *= pending_scale_w
+                sy *= pending_scale_h
+        elif pending_scale_w is not None:
+            sx *= pending_scale_w
+            sy *= pending_scale_w
+        elif pending_scale_h is not None:
+            sx *= pending_scale_h
+            sy *= pending_scale_h
+        pending_scale_w = None
+        pending_scale_h = None
+
+    # graphicx applies the last trim to the native viewport before computing
+    # requested sizes, even when width precedes trim. Rotation still respects order.
+    if "trim" in opts:
+        v = opts["trim"]
+        raw_trim = v.strip("{} ").split()
+        if len(raw_trim) == 4:
+            t_vals: list[float] = []
+            for tv in raw_trim:
+                tv_dim = tv if re.search(r"[a-zA-Z\\]", tv) else f"{tv}bp"
+                magnitude = tv_dim.lstrip("+-")
+                pv = _eval_tex_dim_pt(magnitude, col_width=cw, text_width=tw_ctx, line_width=lw, text_height=text_height, dim_macros=dm)
+                if pv is None and re.fullmatch(r"0+(?:\.0*)?(?:bp|pt|in|cm|mm)", magnitude):
+                    pv = 0.0
+                if pv is not None:
+                    t_vals.append(-pv if tv_dim.startswith("-") else pv)
+            if len(t_vals) == 4:
+                new_w = eff_w - (t_vals[0] + t_vals[2])
+                new_h = eff_h - (t_vals[1] + t_vals[3])
+                if new_w > 0 and new_h > 0:
+                    eff_w, eff_h = new_w, new_h
+                else:
+                    errs.append(f"trim '{v}' exceeds native box ({native_w:.1f}x{native_h:.1f}pt)")
+            else:
+                errs.append(f"unresolved trim expression '{v}'")
+        else:
+            errs.append(f"malformed trim expression '{v}'")
+
+    for k, v in ordered_opts:
+        if k == "angle":
+            _flush_wh()
+            try:
+                ang_rad = math.radians(float(v.strip("{} ")))
+                ca, sa = abs(math.cos(ang_rad)), abs(math.sin(ang_rad))
+                cur_w = eff_w * sx
+                cur_h = eff_h * sy
+                rot_w = cur_w * ca + cur_h * sa
+                rot_h = cur_w * sa + cur_h * ca
+                if rot_w > 0 and rot_h > 0:
+                    eff_w = rot_w / sx if sx > 0 else rot_w
+                    eff_h = rot_h / sy if sy > 0 else rot_h
+            except ValueError:
+                errs.append(f"unresolved angle expression '{v}'")
+        elif k == "scale":
+            _flush_wh()
+            try:
+                s_val = float(v.strip("{} "))
+                if s_val > 0:
+                    sx *= s_val
+                    sy *= s_val
+                else:
+                    errs.append(f"non-positive scale={v}")
+            except ValueError:
+                errs.append(f"unresolved scale expression '{v}'")
+        elif k == "width":
+            cur_w = eff_w * sx
+            if cur_w > 0:
+                tw = _eval_tex_dim_pt(v, col_width=cw, text_width=tw_ctx, line_width=lw, text_height=text_height, dim_macros=dm)
+                if tw is not None:
+                    pending_scale_w = tw / cur_w
+                else:
+                    errs.append(f"unresolved width expression '{v}'")
+        elif k in ("height", "totalheight"):
+            cur_h = eff_h * sy
+            if cur_h > 0:
+                th = _eval_tex_dim_pt(v, col_width=cw, text_width=tw_ctx, line_width=lw, text_height=text_height, dim_macros=dm)
+                if th is not None:
+                    pending_scale_h = th / cur_h if pending_scale_h is None else min(pending_scale_h, th / cur_h)
+                else:
+                    errs.append(f"unresolved {k} expression '{v}'")
+    _flush_wh()
+    return sx, sy, eff_w, eff_h, errs, warns
+
+
+def _apply_single_transform(
+    tr: dict[str, Any],
+    *,
+    sx: float,
+    sy: float,
+    cur_w: float,
+    cur_h: float,
+    eff_w: float,
+    eff_h: float,
+    col_width: float,
+    text_width: float,
+    default_lw: float,
+    text_height: float,
+    dm: dict[str, str] | None,
+    group_box: tuple[float, float] | None,
+    errs: list[str],
+) -> tuple[float, float, float, float]:
+    t_cw = float(tr.get("ctx_col", col_width))
+    t_tw = float(tr.get("ctx_text", text_width))
+    t_lw = float(tr.get("ctx_lw", default_lw))
+    if tr["kind"] == "scalebox":
+        try:
+            sbx = abs(float(tr["sx_expr"]))
+        except ValueError:
+            errs.append(f"unresolved \\scalebox factor '{tr['sx_expr']}'")
+            return sx, sy, cur_w, cur_h
+        if tr.get("sy_expr"):
+            try:
+                sby = abs(float(tr["sy_expr"]))
+            except ValueError:
+                errs.append(f"unresolved \\scalebox v-factor '{tr['sy_expr']}'")
+                sby = sbx
+        else:
+            sby = sbx
+        if sbx > 0 and sby > 0:
+            sx *= sbx
+            sy *= sby
+            cur_w = eff_w * sx
+            cur_h = eff_h * sy
+        else:
+            errs.append(f"non-positive \\scalebox factor ({tr['sx_expr']})")
+    elif tr["kind"] == "resizebox":
+        w_expr, h_expr = tr["w_expr"], tr["h_expr"]
+        rw = _eval_tex_dim_pt(w_expr, col_width=t_cw, text_width=t_tw, line_width=t_lw, text_height=text_height, dim_macros=dm)
+        rh = _eval_tex_dim_pt(h_expr, col_width=t_cw, text_width=t_tw, line_width=t_lw, text_height=text_height, dim_macros=dm)
+        if w_expr != "!" and rw is None:
+            errs.append(f"unresolved \\resizebox width '{w_expr}'")
+        if h_expr != "!" and rh is None:
+            errs.append(f"unresolved \\resizebox height '{h_expr}'")
+        box_w = group_box[0] if (group_box and group_box[0] > 0) else cur_w
+        box_h = group_box[1] if (group_box and group_box[1] > 0) else cur_h
+        rsx = (rw / box_w) if (rw is not None and box_w > 0) else None
+        rsy = (rh / box_h) if (rh is not None and box_h > 0) else None
+        if rsx is not None and rsy is not None:
+            sx *= rsx
+            sy *= rsy
+        elif rsx is not None:
+            sx *= rsx
+            sy *= rsx
+        elif rsy is not None:
+            sx *= rsy
+            sy *= rsy
+        cur_w = eff_w * sx
+        cur_h = eff_h * sy
+    return sx, sy, cur_w, cur_h
+
+
+def compute_rendered_scale(
+    inc: dict[str, Any],
+    native_w: float,
+    native_h: float,
+    *,
+    col_width: float,
+    text_width: float,
+    text_height: float = DEFAULT_TEXT_HEIGHT_PT,
+    resizebox_group_boxes: dict[str, tuple[float, float]] | None = None,
+) -> tuple[float, float, list[str], list[str]]:
+    """Compute effective rendered (min_scale_for_font, rendered_width_pt, scale_errors, scale_warnings) inside-out."""
+    sx, sy, eff_w, eff_h, errs, warns = _compute_pre_transform_scales(inc, native_w, native_h, text_height=text_height)
+    cur_w = eff_w * sx
+    cur_h = eff_h * sy
+    dm = inc.get("dim_macros")
+
+    for tr in inc.get("transforms") or []:
+        gbox = resizebox_group_boxes.get(tr["id"]) if (resizebox_group_boxes and tr["kind"] == "resizebox") else None
+        sx, sy, cur_w, cur_h = _apply_single_transform(
+            tr,
+            sx=sx,
+            sy=sy,
+            cur_w=cur_w,
+            cur_h=cur_h,
+            eff_w=eff_w,
+            eff_h=eff_h,
+            col_width=col_width,
+            text_width=text_width,
+            default_lw=inc["line_width_pt"],
+            text_height=text_height,
+            dm=dm,
+            group_box=gbox,
+            errs=errs,
+        )
+
+    if max(sx, sy) > 0 and abs(sx - sy) / max(sx, sy) > 0.05:
+        warns.append(f"anisotropic scaling detected (scale_x={sx:.3f}x vs scale_y={sy:.3f}x; missing keepaspectratio or '!')")
+
+    return min(sx, sy), eff_w * sx, errs, warns
+
+
+def audit_manuscript_figures(
+    main_tex: pathlib.Path,
+    *,
+    col_width: float,
+    text_width: float,
+    text_height: float = DEFAULT_TEXT_HEIGHT_PT,
+    floor: float = DEFAULT_FLOOR,
+    script_floor: float = DEFAULT_SCRIPT_FLOOR,
+    max_words: int | None = None,
+    allow_tex_math: bool = False,
+    allow_chromatic_text: bool = False,
+    data_files: list[pathlib.Path] | None = None,
+) -> dict[str, Any]:
+    """Batch-audit every PDF figure referenced in a LaTeX manuscript at its true rendered scale."""
+    includes = extract_manuscript_includes(
+        main_tex,
+        col_width=col_width,
+        text_width=text_width,
+        text_height=text_height,
+    )
+    audited: list[dict[str, Any]] = []
+    skipped_non_pdf: list[dict[str, Any]] = []
+    missing_refs: list[dict[str, Any]] = []
+    total_errors = 0
+    total_warnings = 0
+
+    pdf_dims: dict[int, tuple[pathlib.Path, float, float]] = {}
+    img_state: dict[int, dict[str, Any]] = {}
+    all_tr_meta: dict[str, dict[str, Any]] = {}
+    for idx_i, inc in enumerate(includes):
+        rp_str = inc["resolved_path"]
+        if not rp_str:
+            continue
+        rp = pathlib.Path(rp_str)
+        if rp.suffix.lower() != ".pdf":
+            continue
+        with pymupdf.open(rp) as doc:
+            nw, nh = float(doc[0].rect.width), float(doc[0].rect.height)
+        pdf_dims[idx_i] = (rp, nw, nh)
+        sx0, sy0, ew, eh, _, _ = _compute_pre_transform_scales(inc, nw, nh, text_height=text_height)
+        img_state[idx_i] = {"sx": sx0, "sy": sy0, "cur_w": ew * sx0, "cur_h": eh * sy0, "eff_w": ew, "eff_h": eh, "step": 0}
+        for tr in inc.get("transforms") or []:
+            all_tr_meta.setdefault(tr["id"], tr)
+
+    ordered_tr_ids = sorted(all_tr_meta.keys(), key=lambda tid: int(all_tr_meta[tid].get("span_len", 0)))
+    resizebox_group_boxes: dict[str, tuple[float, float]] = {}
+    for tid in ordered_tr_ids:
+        tr_kind = all_tr_meta[tid]["kind"]
+        members: list[tuple[int, dict[str, Any]]] = []
+        for idx_i, st in img_state.items():
+            trs = includes[idx_i].get("transforms") or []
+            if st["step"] < len(trs) and trs[st["step"]]["id"] == tid:
+                members.append((idx_i, trs[st["step"]]))
+        if not members:
+            continue
+        gbox: tuple[float, float] | None = None
+        if tr_kind == "resizebox":
+            rows_w: dict[int, list[float]] = collections.defaultdict(list)
+            rows_h: dict[int, list[float]] = collections.defaultdict(list)
+            for idx_i, tr_m in members:
+                r_i = int(tr_m.get("row_idx", 0))
+                rows_w[r_i].append(img_state[idx_i]["cur_w"])
+                rows_h[r_i].append(img_state[idx_i]["cur_h"])
+            total_w = max(sum(ws) for ws in rows_w.values())
+            total_h = sum(max(hs) for hs in rows_h.values())
+            gbox = (total_w, total_h)
+            resizebox_group_boxes[tid] = gbox
+        for idx_i, tr_m in members:
+            st = img_state[idx_i]
+            dummy_errs: list[str] = []
+            st["sx"], st["sy"], st["cur_w"], st["cur_h"] = _apply_single_transform(
+                tr_m,
+                sx=st["sx"],
+                sy=st["sy"],
+                cur_w=st["cur_w"],
+                cur_h=st["cur_h"],
+                eff_w=st["eff_w"],
+                eff_h=st["eff_h"],
+                col_width=col_width,
+                text_width=text_width,
+                default_lw=includes[idx_i]["line_width_pt"],
+                text_height=text_height,
+                dm=includes[idx_i].get("dim_macros"),
+                group_box=gbox,
+                errs=dummy_errs,
+            )
+            st["step"] += 1
+
+    for idx_i, inc in enumerate(includes):
+        rp_str = inc["resolved_path"]
+        if not rp_str:
+            missing_refs.append({"tex_file": inc["tex_file"], "line": inc["line"], "raw_ref": inc["raw_ref"]})
+            total_errors += 1
+            continue
+        rp = pathlib.Path(rp_str)
+        if rp.suffix.lower() in RASTER_SUFFIXES or rp.suffix.lower() != ".pdf":
+            skipped_non_pdf.append({"tex_file": inc["tex_file"], "line": inc["line"], "path": rp_str})
+            continue
+
+        _, native_w, native_h = pdf_dims[idx_i]
+        scale, rendered_w, scale_errs, scale_warns = compute_rendered_scale(
+            inc,
+            native_w,
+            native_h,
+            col_width=col_width,
+            text_width=text_width,
+            text_height=text_height,
+            resizebox_group_boxes=resizebox_group_boxes,
+        )
+        meta, facts, found = check(
+            rp,
+            width=0,
+            floor=floor,
+            script_floor=script_floor,
+            max_words=max_words,
+            allow_tex_math=allow_tex_math,
+            allow_chromatic_text=allow_chromatic_text,
+            data_files=data_files,
+            scale=scale,
+        )
+        for se_msg in scale_errs:
+            meta["findings"].append({"level": "ERROR", "group": "scale", "message": se_msg})
+            meta["errors"] += 1
+        for sw_msg in scale_warns:
+            meta["findings"].append({"level": "WARN", "group": "scale", "message": sw_msg})
+            meta["warnings"] += 1
+        if scale < 0.70 or scale > 1.25:
+            msg = f"severe LaTeX rescaling ({scale:.2f}x; native {native_w:.1f}pt -> rendered {rendered_w:.1f}pt)"
+            meta["findings"].append({"level": "WARN", "group": "scale", "message": msg})
+            meta["warnings"] += 1
+        meta["tex_file"] = inc["tex_file"]
+        meta["line"] = inc["line"]
+        meta["raw_ref"] = inc["raw_ref"]
+        meta["raw_opts"] = inc["raw_opts"]
+        meta["computed_scale"] = round(scale, 4)
+        meta["rendered_width_pt"] = round(rendered_w, 2)
+        total_errors += int(meta["errors"])
+        total_warnings += int(meta["warnings"])
+        audited.append(meta)
+
+    return {
+        "manuscript": str(main_tex.resolve()),
+        "col_width_pt": col_width,
+        "text_width_pt": text_width,
+        "figures_audited": audited,
+        "skipped_non_pdf": skipped_non_pdf,
+        "missing_figures": missing_refs,
+        "total_errors": total_errors,
+        "total_warnings": total_warnings,
+    }
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("pdf", type=pathlib.Path, help="Figure PDF to audit")
+    ap.add_argument("pdf", nargs="?", type=pathlib.Path, default=None, help="Figure PDF to audit (omit when using --manuscript)")
+    ap.add_argument(
+        "--manuscript",
+        type=pathlib.Path,
+        default=None,
+        help="Main .tex manuscript file to parse \\includegraphics/\\resizebox and batch-audit all referenced vector PDFs at their true rendered scale",
+    )
     ap.add_argument("--width", type=float, default=None, help="Expected width in pt (pass 0 to skip width check)")
     ap.add_argument(
         "--venue",
-        choices=sorted(VENUE_WIDTHS_PT),
-        help="Named venue slot width shortcut (overrides --width default)",
+        choices=sorted(set(VENUE_WIDTHS_PT) | set(VENUE_MANUSCRIPT_SLOTS_PT)),
+        help="Named venue slot width shortcut (e.g. icml-double for single PDF, or icml for --manuscript)",
     )
+    ap.add_argument("--col-width", type=float, default=None, help="Override \\columnwidth in pt/bp for --manuscript mode")
+    ap.add_argument("--text-width", type=float, default=None, help="Override \\textwidth in pt/bp for --manuscript mode")
+    ap.add_argument("--text-height", type=float, default=DEFAULT_TEXT_HEIGHT_PT, help="Override \\textheight in pt/bp for --manuscript mode")
     ap.add_argument("--width-tol", type=float, default=0.75, help="Allowed width tolerance in pt (default 0.75)")
     ap.add_argument("--floor", type=float, default=DEFAULT_FLOOR, help=f"Minimum font size in pt (default {DEFAULT_FLOOR})")
     ap.add_argument(
@@ -655,12 +1698,58 @@ def main() -> int:
         "--scale",
         type=float,
         default=1.0,
-        help="Rendered LaTeX width scale factor (e.g. 0.92 for width=0.92\\textwidth; default 1.0)",
+        help="Rendered scale factor (target_width_pt / native_pdf_width_pt; prefer --manuscript for auto-computation; default 1.0)",
     )
     ap.add_argument("--json", action="store_true", help="Output structured JSON report")
     args = ap.parse_args()
 
-    target_width = VENUE_WIDTHS_PT[args.venue] if args.venue else args.width
+    if args.manuscript is not None:
+        if not args.manuscript.is_file():
+            sys.exit(f"Manuscript file not found: {args.manuscript}")
+        v_key = (args.venue or "icml").split("-", 1)[0]
+        def_col, def_text = VENUE_MANUSCRIPT_SLOTS_PT.get(v_key, VENUE_MANUSCRIPT_SLOTS_PT["icml"])
+        col_w = args.col_width if args.col_width is not None else def_col
+        text_w = args.text_width if args.text_width is not None else def_text
+        report = audit_manuscript_figures(
+            args.manuscript,
+            col_width=col_w,
+            text_width=text_w,
+            text_height=args.text_height,
+            floor=args.floor,
+            script_floor=args.script_floor,
+            max_words=args.max_words,
+            allow_tex_math=args.allow_tex_math,
+            allow_chromatic_text=args.allow_chromatic_text,
+            data_files=args.data or None,
+        )
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"figcheck --manuscript {args.manuscript.name} (col={col_w:g}pt, text={text_w:g}pt): "
+                f"{len(report['figures_audited'])} PDF(s), {len(report['missing_figures'])} missing -> "
+                f"{report['total_errors']} error(s), {report['total_warnings']} warning(s)"
+            )
+            for mf in report["missing_figures"]:
+                print(f"  ERROR missing: {mf['raw_ref']} ({pathlib.Path(mf['tex_file']).name}:{mf['line']})")
+            for fm in report["figures_audited"]:
+                print(
+                    f"  {fm['raw_ref']} (scale={fm['computed_scale']:.3f}x, rendered={fm['rendered_width_pt']:.1f}pt): "
+                    f"{fm['errors']}E / {fm['warnings']}W"
+                )
+                for fd in fm["findings"]:
+                    print(f"    {fd['level']:5s} {fd['group']}: {fd['message']}")
+        return 1 if report["total_errors"] else 0
+
+    if args.pdf is None:
+        ap.error("Provide a figure PDF path or --manuscript <main.tex>")
+
+    if args.venue and args.venue in VENUE_WIDTHS_PT:
+        target_width = VENUE_WIDTHS_PT[args.venue]
+    elif args.venue and args.venue in VENUE_MANUSCRIPT_SLOTS_PT:
+        target_width = VENUE_MANUSCRIPT_SLOTS_PT[args.venue][1]
+    else:
+        target_width = args.width
     terms = [t for t in args.expect_terms.split(",") if t.strip()] if args.expect_terms else None
 
     meta, facts, found = check(
