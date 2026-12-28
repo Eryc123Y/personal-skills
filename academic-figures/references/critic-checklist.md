@@ -1,8 +1,14 @@
 # Visual Critic Checklist, Hard Veto Red Lines & Inspiration Lookup
 
-After `figcheck.py` passes cleanly, inspect the high-DPI `.png` in **three separate focused passes** (`Components -> Arrows -> Text`, following `SciForma`) inside `paper-illustrator` so image reads stay isolated from main-session prompt cache (`> 150k` tokens).
+After `figcheck.py` passes cleanly, inspect the high-DPI `.png` in **four separate focused passes** (`Pass 0: Cold-Skim Narrative -> Pass 1: Components -> Pass 2: Arrows -> Pass 3: Text & CVD`, synthesizing `bestpaper-writing` + `SciForma`) inside `paper-illustrator` so image reads stay isolated from main-session prompt cache (`> 150k` tokens).
 
-## 1. Hard Veto Red Lines (Automatic Reject if Any Fires; `PaperVizAgent` + `Research Soul`)
+## 1. Hard Veto Red Lines (Automatic Reject if Any Fires; `bestpaper-writing` + `PaperVizAgent` + `Research Soul`)
+
+0. **Top-Conference Visual Narrative Vetos (`Pass 0` Cold Broad-Reviewer Gate):**
+   - **Result-before-definition (unexplained symbols/interventions):** plotting swapped outputs, internal layer scores (`$F_3$`, `RN3`), or metric ratios (`$\eta_{\mathrm{bg}}$`) before visually showing the input setup and intervention boundary in an upstream panel or earlier figure.
+   - **Abstract formula box without concrete visual anchor:** drawing an evaluation/method overview out of pure equation boxes and error bars without a real input/output example illustrating *why* naive baselines fail.
+   - **Bare model-name list without structural cause:** comparing model families or baselines using text names alone while hiding the structural taxonomy/topology schematics solely in the Appendix instead of placing compact structural cues right next to the results.
+   - **Cross-figure asset or claim collision:** repeating the same qualitative map or mechanism sub-panel across two main figures instead of giving each figure one distinct claim in the paper's skim chain.
 
 1. **Scientific Fidelity & Toy-Example Vetos:**
    - Any reversed causal arrow, missing conditioning link, or module contradicting the method text/caption.
@@ -17,14 +23,16 @@ After `figcheck.py` passes cleanly, inspect the high-DPI `.png` in **three separ
 3. **Readability, Pure-Black-Ink & Anti-Slop Vetos:**
    - **Multi-colored text / web UI chrome (`figcheck.py` `ERROR ink` / `ERROR slop`):** blue/orange/green colored labels or formulas, Notion-style `border-left` colored vertical callout stripes, colored sidebar group brackets `[`, or un-axised web progress-bar gauges.
    - **Image-starved CV/3D teasers:** a CV/3D Figure 1 / Teaser lacking real RGB reference photographs (`< 55%` visual plate area) or using rainbow `turbo`/`jet` colormaps on ordered depth/scalar maps instead of `viridis`/`magma`.
+   - **Red-green colorblind (CVD) confusion pairs (`figcheck.py` `WARN cvd`):** pairing two distinct series colors whose Deuteranopia or Protanopia CIE Lab distance falls below `11.0` (such as terracotta `#C95B32` with ochre `#B07D2B`, or blue `#1F5A96` with violet `#6D59A6`) without switching to Okabe-Ito (`#0072B2`, `#D55E00`, `#009E73`, `#E69F00`, `#CC79A7`, `#334155`) plus redundant markers/line styles.
    - Occluded labels, legends covering curves/bars, chaotic spaghetti arrow crossings, or unembedded / Type 3 / mismatched `STIXGeneral` serif math fonts (`figcheck.py` `ERROR` / `WARN`).
    - Webpage gray-card-inside-card dashboards, middle-dot (`·`) headers, sentence-long `(a)` panel titles, drop shadows, conspicuous gradients, cartoon icons, or baked-in `Figure 1:` captions.
 
-## 2. Three-Pass Visual Inspection Protocol (`SciForma`)
+## 2. Four-Pass Narrative & Visual Inspection Protocol (`bestpaper-writing` + `SciForma`)
 
+- **Pass 0 (Cold Broad-Reviewer 30-Second Skim Narrative):** Cover the body text and read the figure as a generalist ICML/CVPR reviewer: verify left-to-right / top-to-bottom `Setup -> Visual/Structural Contrast -> Quantitative Verdict` flow, zero undefined forward-referenced symbols, structural cues adjacent to outcomes, and one self-contained claim matching the caption's opening takeaway sentence.
 - **Pass 1 (Components & Hierarchy):** Check Figure-1-locked semantic color roles, frozen-gray vs active-accent contrast, rectangular canvas balance, aligned top/bottom panel baselines, and uniform white gutters.
 - **Pass 2 (Arrows & Routing):** Verify arrow directions, solid (primary/inference) vs dashed (frozen/aux/training) consistency, clean terminations at box borders (zero overshoot into labels), and inline `\oplus`/`\otimes` junctions.
-- **Pass 3 (Text & Math):** Verify `>= 6.5 pt` print legibility, single sans-serif family (`Arial/Helvetica` + `stixsans` or `newtxsf`), round axis ticks, zero `snake_case` slugs, and zero stray AI glyphs on Route C 3D insets.
+- **Pass 3 (Text, Math & CVD):** Verify `>= 6.5 pt` print legibility, single sans-serif family (`Arial/Helvetica` + `stixsans` or `newtxsf`), round axis ticks, zero `snake_case` slugs, colorblind-safe Okabe-Ito separation, and zero stray AI glyphs on Route C 3D insets.
 
 ## 3. Structural vs. Cosmetic Revision Discipline (Prevent Multi-Turn Drift)
 

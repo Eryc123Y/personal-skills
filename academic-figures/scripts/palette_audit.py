@@ -22,9 +22,22 @@ import tempfile
 from pathlib import Path
 from typing import Any, Iterable
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 DEFAULT_BACKGROUND = "#FFFFFF"
 DEFAULT_GRAYSCALE_DELTA = 10.0
+DEFAULT_CVD_DELTA = 12.0
+
+# Vienot, Brettel & Mollon (1999) linear-sRGB dichromat projection matrices.
+DEUTERANOPIA_MATRIX: tuple[tuple[float, float, float], ...] = (
+    (0.367322, 0.860646, -0.227968),
+    (0.280085, 0.672501, 0.047413),
+    (-0.011820, 0.042940, 0.968881),
+)
+PROTANOPIA_MATRIX: tuple[tuple[float, float, float], ...] = (
+    (0.152286, 1.052583, -0.204868),
+    (0.114503, 0.786281, 0.099216),
+    (-0.003882, -0.048116, 1.051998),
+)
 ROLE_THRESHOLDS = {
     "graphical": 3.0,
     "large-text": 3.0,
@@ -122,6 +135,37 @@ def cie_lstar(rgb: tuple[int, int, int]) -> float:
     return 116.0 * transformed - 16.0
 
 
+def _linear_rgb_to_lab(r_lin: float, g_lin: float, b_lin: float) -> tuple[float, float, float]:
+    x = (0.4124564 * r_lin + 0.3575761 * g_lin + 0.1804375 * b_lin) / 0.95047
+    y = (0.2126729 * r_lin + 0.7151522 * g_lin + 0.0721750 * b_lin) / 1.00000
+    z = (0.0193339 * r_lin + 0.1191920 * g_lin + 0.9503041 * b_lin) / 1.08883
+    delta = 6.0 / 29.0
+    d3 = delta**3
+
+    def _f(t: float) -> float:
+        return t ** (1.0 / 3.0) if t > d3 else t / (3.0 * delta**2) + 4.0 / 29.0
+
+    fx, fy, fz = _f(x), _f(y), _f(z)
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def simulate_cvd_lab(
+    rgb: tuple[int, int, int],
+    matrix: tuple[tuple[float, float, float], ...] | None = None,
+) -> tuple[float, float, float]:
+    r_lin, g_lin, b_lin = (_linear_channel(ch) for ch in rgb)
+    if matrix is not None:
+        sr = max(0.0, min(1.0, matrix[0][0] * r_lin + matrix[0][1] * g_lin + matrix[0][2] * b_lin))
+        sg = max(0.0, min(1.0, matrix[1][0] * r_lin + matrix[1][1] * g_lin + matrix[1][2] * b_lin))
+        sb = max(0.0, min(1.0, matrix[2][0] * r_lin + matrix[2][1] * g_lin + matrix[2][2] * b_lin))
+        r_lin, g_lin, b_lin = sr, sg, sb
+    return _linear_rgb_to_lab(r_lin, g_lin, b_lin)
+
+
+def lab_delta_e(lab_a: tuple[float, float, float], lab_b: tuple[float, float, float]) -> float:
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(lab_a, lab_b)))
+
+
 def audit_palette(
     colors: Iterable[str],
     *,
@@ -129,6 +173,7 @@ def audit_palette(
     role: str = "graphical",
     contrast_threshold: float | None = None,
     grayscale_min_delta: float = DEFAULT_GRAYSCALE_DELTA,
+    cvd_min_delta: float = DEFAULT_CVD_DELTA,
     name: str | None = None,
 ) -> dict[str, Any]:
     if role not in ROLE_THRESHOLDS and contrast_threshold is None:
@@ -138,6 +183,8 @@ def audit_palette(
         raise CliError("contrast threshold must be finite and greater than 1")
     if not math.isfinite(grayscale_min_delta) or grayscale_min_delta <= 0:
         raise CliError("grayscale delta threshold must be positive and finite")
+    if not math.isfinite(cvd_min_delta) or cvd_min_delta <= 0:
+        raise CliError("cvd delta threshold must be positive and finite")
 
     canonical = [canonical_hex(parse_hex_color(color)) for color in colors]
     if not canonical:
@@ -170,6 +217,16 @@ def audit_palette(
         first_rgb = parsed[first]
         second_rgb = parsed[second]
         delta = abs(cie_lstar(first_rgb) - cie_lstar(second_rgb))
+        de_norm = lab_delta_e(simulate_cvd_lab(first_rgb, None), simulate_cvd_lab(second_rgb, None))
+        de_deut = lab_delta_e(
+            simulate_cvd_lab(first_rgb, DEUTERANOPIA_MATRIX),
+            simulate_cvd_lab(second_rgb, DEUTERANOPIA_MATRIX),
+        )
+        de_prot = lab_delta_e(
+            simulate_cvd_lab(first_rgb, PROTANOPIA_MATRIX),
+            simulate_cvd_lab(second_rgb, PROTANOPIA_MATRIX),
+        )
+        cvd_ok = min(de_deut, de_prot) >= cvd_min_delta
         pair_records.append(
             {
                 "first_index": first,
@@ -177,6 +234,10 @@ def audit_palette(
                 "first_hex": canonical[first],
                 "second_hex": canonical[second],
                 "contrast_ratio": round(contrast_ratio(first_rgb, second_rgb), 3),
+                "normal_delta_e": round(de_norm, 3),
+                "deuteranopia_delta_e": round(de_deut, 3),
+                "protanopia_delta_e": round(de_prot, 3),
+                "cvd_screen": "pass" if cvd_ok else "review",
                 "grayscale_delta_lstar": round(delta, 3),
                 "grayscale_screen": "pass" if delta >= grayscale_min_delta else "review",
             }
@@ -184,6 +245,7 @@ def audit_palette(
 
     background_reviews = sum(item["background_screen"] == "review" for item in color_records)
     grayscale_reviews = sum(item["grayscale_screen"] == "review" for item in pair_records)
+    cvd_reviews = sum(item["cvd_screen"] == "review" for item in pair_records)
     return {
         "schema_version": SCHEMA_VERSION,
         "palette": {
@@ -197,6 +259,11 @@ def audit_palette(
             "threshold": threshold,
             "review_count": background_reviews,
         },
+        "cvd_screen": {
+            "minimum_delta_e": cvd_min_delta,
+            "review_count": cvd_reviews,
+            "pair_count": len(pair_records),
+        },
         "grayscale_screen": {
             "minimum_delta_lstar": grayscale_min_delta,
             "review_count": grayscale_reviews,
@@ -205,7 +272,7 @@ def audit_palette(
         "pairs": pair_records,
         "notice": (
             "Pair colors with redundant encodings (markers, line styles, hatches, "
-            "or direct labels) whenever grayscale_screen flags close L* pairs."
+            "or direct labels) whenever cvd_screen or grayscale_screen flags close pairs."
         ),
     }
 
@@ -225,7 +292,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_GRAYSCALE_DELTA,
         help=f"Minimum CIE L* separation (default: {DEFAULT_GRAYSCALE_DELTA})",
     )
-    parser.add_argument("--fail-on", choices=("none", "background", "grayscale", "any"), default="none")
+    parser.add_argument(
+        "--cvd-min-delta",
+        type=positive_float,
+        default=DEFAULT_CVD_DELTA,
+        help=f"Minimum Deuteranopia/Protanopia CIE Lab Delta-E (default: {DEFAULT_CVD_DELTA})",
+    )
+    parser.add_argument("--fail-on", choices=("none", "background", "grayscale", "cvd", "any"), default="none")
     parser.add_argument("--output", help="Optional JSON report path")
     parser.add_argument("--force", action="store_true", help="Overwrite existing output file")
     return parser
@@ -267,14 +340,17 @@ def main(argv: list[str] | None = None) -> int:
             role=args.role,
             contrast_threshold=args.contrast_threshold,
             grayscale_min_delta=args.grayscale_min_delta,
+            cvd_min_delta=args.cvd_min_delta,
             name=palette_name,
         )
         emit_json(report, output=args.output, force=args.force)
         bg_fail = report["contrast_screen"]["review_count"] > 0
         gs_fail = report["grayscale_screen"]["review_count"] > 0
+        cvd_fail = report["cvd_screen"]["review_count"] > 0
         should_fail = (
             (args.fail_on in {"background", "any"} and bg_fail)
             or (args.fail_on in {"grayscale", "any"} and gs_fail)
+            or (args.fail_on in {"cvd", "any"} and cvd_fail)
         )
         return 1 if should_fail else 0
     except CliError as exc:

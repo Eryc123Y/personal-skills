@@ -12,10 +12,14 @@ description: >-
 
 Produce camera-ready figures, teasers, diagrams, qualitative grids, and tables for top ML/CV venues (ICML, NeurIPS, ICLR, CVPR, ICCV, ECCV, SIGGRAPH). A reader scanning only the figures, tables, and captions should grasp every core claim without reading the body text.
 
-## Step 0: Pre-Draw Spec, Top-Venue Anchor & Capacity Gate (Mandatory)
+## Step 0: Whole-Paper Narrative Storyboard, Pre-Draw Spec & Capacity Gate (Mandatory)
 
-Before writing plotting or diagram code, lock these six items:
+Before writing plotting or diagram code, lock both **visual narrative architecture** and **physical layout capacity**:
 
+0. **Whole-Paper Broad-Reviewer Skim Storyboard & `Define -> Contrast -> Quantify` Order (mandatory for main-body figures):**
+   - **3-minute cold-skim closure ("broad-reviewer test"):** Before dispatching or drawing main-body figures, align a compact whole-paper storyboard across `Abstract + Intro + Main Figures (1..K) + Main Tables (1..M)`. A generalist ML/CV reviewer reading *only* those elements must follow the complete causal chain (`Problem Phenomenon -> Method/Protocol Intuition -> Structural Taxonomy & Main Law -> Internal Mechanism -> Boundary/Trade-off`) with **zero** essential taxonomy or definition stranded solely in the Appendix and **zero** duplicated qualitative/mechanism assets across main figures.
+   - **Visual prerequisite order (`Define -> Contrast -> Quantify`):** Within every figure, flow left-to-right (or top-to-bottom) from `(1) Concrete Input / Intervention Setup -> (2) Visual or Structural Mechanism Contrast -> (3) Quantitative Law / Verdict`. Never measure or plot an undefined symbol (`$F_3$`, `$\eta_{\mathrm{bg}}$`, `Type A-D`, `no-swap`) before visually grounding what it represents.
+   - **Structure adjacent to outcome:** When comparing model families, architectures, or baselines, place the structural difference itself (compact topology micro-schematics or structural taxonomy columns) physically adjacent to the quantitative bars/metrics rather than listing bare model names alone.
 1. **Anchor on real top-venue skeletons for Figure 1 / Teaser (mandatory):** Before drawing any new Figure 1, Front-Door Teaser, or Method Overview, run `scripts/query_topconf.py --contact-sheet` (inside `paper-illustrator`) to anchor on real CVPR/ICML/NeurIPS figure layouts instead of inventing infographic dashboards.
 2. **CV / 3D / Video Teaser real-asset rule (`>= 55%` visual evidence):** For vision, 3D, depth, or video papers, Figure 1 / Teaser must dedicate **`>= 55%` of canvas area** to real input RGB photographs paired with real model outputs (depth, feature cosine, error, or 3D renders on perceptual `viridis`/`magma`/`RdBu_r` colormaps, **never** rainbow `turbo`/`jet`). **Never** fill a CV teaser with text-list KPI progress bars.
 3. **Match diagram topology to claim role** (no reflex 3-box `Input -> Model -> Output` pipelines):
@@ -47,17 +51,17 @@ Read **only** the reference matching your figure type:
 
 ## Mandatory Quality Gate Loop
 
-1. **Palette Audit:** `python3 -B <skill-dir>/scripts/palette_audit.py --color "#0072B2" --color "#D55E00"`.
+1. **Palette & Colorblindness (CVD) Audit:** `python3 -B <skill-dir>/scripts/palette_audit.py --color "#0072B2" --color "#D55E00" --fail-on cvd` (enforcing WCAG background contrast plus Deuteranopia/Protanopia CIE Lab separation `>= 12.0`).
 2. **Render Vector PDF + High-DPI PNG** via `paperfig.py`, `tikz_preflight.py`, `typst_preflight.py`, or `printpage.py`.
-3. **Deterministic Print, Ink, Scale & Script AST Audit (`figcheck.py` + `check_figure_scripts.py`):**
+3. **Deterministic Print, Ink, CVD, Scale & Script AST Audit (`figcheck.py` + `check_figure_scripts.py`):**
    ```bash
    uv run --no-project --with pymupdf python -B <skill-dir>/scripts/figcheck.py fig.pdf --venue icml-double --floor 6.5 --data results.json
    uv run --no-project --with pymupdf python -B <skill-dir>/scripts/figcheck.py --manuscript main.tex --venue icml
    python3 -B <skill-dir>/scripts/check_figure_scripts.py figures/
    ```
    Choose the manuscript venue (e.g. `icml`, `neurips`, `cvpr`, `iclr` or `ieee`). The parser uses the trimmed graphic width before applying ordered size and rotation options. Checkpoint 4 accepts zero figures and skips script lint when there are no Python figure scripts. Use Typst preflight for `.typ` sources.
-   Fix every `ERROR` (`page`, `fonts`, `ink`, `slop`, `type`, `collisions`, `FIG.HARDCODED_DIR`, `FIG.CROSS_ARM_TEXT`, `FIG.BYTECACHE`) and resolve all `WARN` items (`jargon`, `density`, `canvas`, `strokes`, `scale`, `provenance`).
-4. **3-Pass Visual Critic Loop:** Inspect the rendered `.png` (`Components -> Arrows -> Text`) against [references/critic-checklist.md](references/critic-checklist.md) inside `paper-illustrator`.
+   Fix every `ERROR` (`page`, `fonts`, `ink`, `slop`, `type`, `collisions`, `FIG.HARDCODED_DIR`, `FIG.CROSS_ARM_TEXT`, `FIG.BYTECACHE`) and resolve all `WARN` items (`cvd`, `jargon`, `density`, `canvas`, `strokes`, `scale`, `provenance`).
+4. **4-Pass Narrative & Visual Critic Loop:** Inspect the rendered `.png` (`Pass 0: Cold-Skim Narrative -> Pass 1: Components -> Pass 2: Arrows -> Pass 3: Text & CVD`) against [references/critic-checklist.md](references/critic-checklist.md) inside `paper-illustrator`.
 
 ## Deliverables Contract
 

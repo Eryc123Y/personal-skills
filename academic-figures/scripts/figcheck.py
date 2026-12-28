@@ -191,6 +191,76 @@ def _is_chromatic_stroke(rgb: Any) -> bool:
     return (max(vals) - min(vals)) > 0.15
 
 
+_CVD_DEUTAN: tuple[tuple[float, float, float], ...] = (
+    (0.367322, 0.860646, -0.227968),
+    (0.280085, 0.672501, 0.047413),
+    (-0.011820, 0.042940, 0.968881),
+)
+_CVD_PROTAN: tuple[tuple[float, float, float], ...] = (
+    (0.152286, 1.052583, -0.204868),
+    (0.114503, 0.786281, 0.099216),
+    (-0.003882, -0.048116, 1.051998),
+)
+
+
+def _srgb01_to_cvd_lab(
+    rgb01: tuple[float, float, float],
+    mat: tuple[tuple[float, float, float], ...] | None = None,
+) -> tuple[float, float, float]:
+    def _lin(v: float) -> float:
+        v = max(0.0, min(1.0, v))
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+    rl, gl, bl = _lin(rgb01[0]), _lin(rgb01[1]), _lin(rgb01[2])
+    if mat is not None:
+        sr = max(0.0, min(1.0, mat[0][0] * rl + mat[0][1] * gl + mat[0][2] * bl))
+        sg = max(0.0, min(1.0, mat[1][0] * rl + mat[1][1] * gl + mat[1][2] * bl))
+        sb = max(0.0, min(1.0, mat[2][0] * rl + mat[2][1] * gl + mat[2][2] * bl))
+        rl, gl, bl = sr, sg, sb
+    x = (0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl) / 0.95047
+    y = (0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl) / 1.00000
+    z = (0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl) / 1.08883
+    delta = 6.0 / 29.0
+    d3 = delta**3
+
+    def _f(t: float) -> float:
+        return t ** (1.0 / 3.0) if t > d3 else t / (3.0 * delta**2) + 4.0 / 29.0
+
+    fx, fy, fz = _f(x), _f(y), _f(z)
+    return (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+
+
+def _find_cvd_confusable_pairs(hex_counts: collections.Counter[str]) -> list[str]:
+    """Flag distinct vector series hues that collapse under Deuteranopia or Protanopia."""
+    if len(hex_counts) < 2 or len(hex_counts) > 18:
+        return []
+    candidates: list[tuple[str, tuple[float, float, float], tuple[float, float, float], tuple[float, float, float]]] = []
+    for hx, _ in hex_counts.most_common(14):
+        r8, g8, b8 = int(hx[1:3], 16), int(hx[3:5], 16), int(hx[5:7], 16)
+        rgb01 = (r8 / 255.0, g8 / 255.0, b8 / 255.0)
+        lab_n = _srgb01_to_cvd_lab(rgb01, None)
+        chroma = math.hypot(lab_n[1], lab_n[2])
+        if not (18.0 <= lab_n[0] <= 82.0 and chroma >= 20.0):
+            continue
+        candidates.append((hx, lab_n, _srgb01_to_cvd_lab(rgb01, _CVD_DEUTAN), _srgb01_to_cvd_lab(rgb01, _CVD_PROTAN)))
+    flagged: list[str] = []
+    for idx, (h1, ln1, ld1, lp1) in enumerate(candidates):
+        for h2, ln2, ld2, lp2 in candidates[idx + 1 :]:
+            de_norm = math.sqrt(sum((a - b) ** 2 for a, b in zip(ln1, ln2)))
+            ang1 = math.atan2(ln1[2], ln1[1])
+            ang2 = math.atan2(ln2[2], ln2[1])
+            hue_diff_deg = abs(math.degrees(ang1 - ang2))
+            if hue_diff_deg > 180.0:
+                hue_diff_deg = 360.0 - hue_diff_deg
+            if de_norm < 15.0 or hue_diff_deg < 14.0:
+                continue
+            de_d = math.sqrt(sum((a - b) ** 2 for a, b in zip(ld1, ld2)))
+            de_p = math.sqrt(sum((a - b) ** 2 for a, b in zip(lp1, lp2)))
+            if min(de_d, de_p) < 10.5:
+                flagged.append(f"{h1} vs {h2} (deutan dE={de_d:.1f}, protan dE={de_p:.1f})")
+    return flagged
+
+
 def _is_optical_script(
     sp: dict[str, Any],
     all_spans: list[dict[str, Any]],
@@ -526,6 +596,7 @@ def check(
         heavy_box_max = 0.0
         callout_stripes = 0
         chromatic_brackets = 0
+        chromatic_series_hex: collections.Counter[str] = collections.Counter()
         span_rects = [pymupdf.Rect(sp["bbox"]) for sp in spans]
         for d in page.get_drawings():
             r = d["rect"]
@@ -536,6 +607,14 @@ def check(
             )
             if not is_bg and not r.is_empty:
                 content_rects.append(r)
+            for col_val in (d.get("fill"), d.get("color")):
+                if col_val and len(col_val) == 3 and _is_chromatic_stroke(col_val) and (r.width >= 1.2 or r.height >= 1.2):
+                    hx = "#{:02X}{:02X}{:02X}".format(
+                        max(0, min(255, round(float(col_val[0]) * 255.0))),
+                        max(0, min(255, round(float(col_val[1]) * 255.0))),
+                        max(0, min(255, round(float(col_val[2]) * 255.0))),
+                    )
+                    chromatic_series_hex[hx] += 1
             if d.get("fill") is not None and 1.5 <= r.width <= 12 and 1.5 <= r.height <= 12:
                 marks.append(r)
             if d.get("color") is not None and d.get("width"):
@@ -570,6 +649,14 @@ def check(
                 "ERROR",
                 "slop",
                 f"{chromatic_brackets} colored sidebar bracket(s) detected; use plain black category labels and subtle neutral dividers",
+            ))
+
+        cvd_pairs = _find_cvd_confusable_pairs(chromatic_series_hex)
+        if cvd_pairs:
+            found.add((
+                "WARN",
+                "cvd",
+                f"red-green colorblind confusable series colors ({'; '.join(cvd_pairs[:3])}); switch to Okabe-Ito palette",
             ))
 
         canvas_util = 1.0
