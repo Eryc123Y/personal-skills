@@ -559,6 +559,25 @@ def check_text_files(
                     )
                 )
 
+            # Vertical spacing compression / floatsep tampering prohibited by ICML/NeurIPS/ICLR style guides (FAIL)
+            if is_tex and "\\documentclass[tikz" not in text[:160]:
+                m_vs = re.search(
+                    r"(?:\\setlength\s*\{\s*\\(?:dbltextfloatsep|textfloatsep|intextsep|floatsep|abovecaptionskip|belowcaptionskip|baselineskip)\s*\}"
+                    r"|\\(?:vskip|vspace\*?)\s*\{?\s*-\s*(?:0?\.\d+|\d+(?:\.\d+)?)\s*(?:pt|bp|in|cm|mm|ex|em)\b)",
+                    line,
+                )
+                if m_vs:
+                    findings.append(
+                        Finding(
+                            "FAIL",
+                            "FMT.VSPACE_CHEAT",
+                            rel,
+                            lineno,
+                            snippet(line, m_vs.start(), m_vs.end()),
+                            f"Prohibited vertical spacing compression '{m_vs.group(0)}' (violates ICML/NeurIPS/ICLR layout rules; cut prose instead).",
+                        )
+                    )
+
             # Em-dashes / triple-dashes (FAIL)
             m = EM_DASH_RE.search(line)
             if m:
