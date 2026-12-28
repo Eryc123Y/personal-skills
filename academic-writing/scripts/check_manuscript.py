@@ -560,7 +560,7 @@ def check_text_files(
                 )
 
             # Vertical spacing compression / floatsep tampering prohibited by ICML/NeurIPS/ICLR style guides (FAIL)
-            if is_tex and "\\documentclass[tikz" not in text[:160]:
+            if is_tex and "\\documentclass[tikz" not in raw_text[:160]:
                 m_vs = re.search(
                     r"(?:\\setlength\s*\{\s*\\(?:dbltextfloatsep|textfloatsep|intextsep|floatsep|abovecaptionskip|belowcaptionskip|baselineskip)\s*\}"
                     r"|\\(?:vskip|vspace\*?)\s*\{?\s*-\s*(?:0?\.\d+|\d+(?:\.\d+)?)\s*(?:pt|bp|in|cm|mm|ex|em)\b)",
