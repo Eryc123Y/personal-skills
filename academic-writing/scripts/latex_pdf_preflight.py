@@ -511,16 +511,17 @@ def _span_collision_samples(page: pymupdf.Page) -> list[str]:
 
 def _footer_overlap_samples(page: pymupdf.Page, pnum: int) -> list[str]:
     """Detect body words, table rules, or figures colliding with the bottom page-number footer."""
+    W = float(page.rect.width)
     H = float(page.rect.height)
     words = page.get_text("words")
     footer_boxes = [
         pymupdf.Rect(w[0], w[1], w[2], w[3])
         for w in words
-        if w[4].strip() == str(pnum) and w[1] >= H * 0.88
+        if w[4].strip() == str(pnum) and w[1] >= H * 0.90
     ]
     if not footer_boxes:
         return []
-    fbox = footer_boxes[0]
+    fbox = max(footer_boxes, key=lambda r: (round(r.y0, 1), -abs(0.5 * (r.x0 + r.x1) - 0.5 * W)))
     guard = pymupdf.Rect(fbox.x0 - 18.0, fbox.y0 - 2.0, fbox.x1 + 18.0, fbox.y1 + 4.0)
     hits: list[str] = []
     for w in words:
