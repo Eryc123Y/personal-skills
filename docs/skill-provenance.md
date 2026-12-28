@@ -21,10 +21,11 @@ historical upstream scripts, templates, prompts, or other resources:
   Google Stitch and disposable HTML prototyping with curated Web/brand UI references, and post-delivery
   black-box UAT with intended-vs-implemented boundary audits. Reviewed public skill repositories are
   listed as design references in each skill's `SOURCE.md`.
-- `research-run`, `research-status`, `research-acceptance`: independently maintained research
-  experiment harness covering `orx` immutability, Colab T4/L4 retention, independent read-only
-  audit gates, two-tier Obsidian sync, and stdlib reproducible numeric verification
-  (`research-acceptance/scripts/report_numbers.py`).
+- `research-run`, `research-status`, `research-acceptance`: independently maintained Git-Native research
+  experiment harness covering Stage 0 controlled probing, deterministic `PRERUN_PLAN.json` and
+  `PROVENANCE.json` validators (`check_prerun_gate.py`, `check_provenance.py`), immutable execution
+  branches, Colab T4/L4 retention, independent read-only audit gates, two-tier Obsidian sync, and
+  stdlib reproducible numeric verification (`research-acceptance/scripts/report_numbers.py`).
 - `pr-review-checklist`: independently maintained PR review harness covering Trivial Fast-Track,
   Round 1 vs Round 2+ scope freeze, P0/P1/P2 convergence, maintainability checks, and circuit breaker.
 - `video-scriptwriting`: independently maintained bilingual (English and Chinese) video scriptwriting

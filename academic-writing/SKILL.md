@@ -35,6 +35,7 @@ Read only the reference needed for the current phase:
 
 | Phase | Read This | Deterministic Tool |
 | :--- | :--- | :--- |
+| Pre-draft archetype selection (`A`/`B`/`C`/`D`), 3-year durability check & anti-module-stacking overrides | [references/high-durability-archetypes.md](references/high-durability-archetypes.md) | `research-run/scripts/check_prerun_gate.py` |
 | Planning, outlining, drafting, passage critique, LaTeX formatting, BibTeX cleanup | [references/princeton-writing-guide.md](references/princeton-writing-guide.md) | `scripts/check_manuscript.py` |
 | Live official CFP requirements check (with automatic search fallback) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/fetch_venue_rules.py` |
 | Clean build, log summary, full-paper PDF layout, page budget & anonymity audit | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/latex_pdf_preflight.py` |
@@ -43,6 +44,7 @@ Read only the reference needed for the current phase:
 ## Standard Workflows
 
 ### Workflow 1: Outline & Claim-Evidence Alignment (Pre-Draft)
+0. Select the paper's primary high-durability skeleton (`Archetype A / B / C / D`) per [references/high-durability-archetypes.md](references/high-durability-archetypes.md): verify the 3-year / 10x-compute replacement test, apply the Occam minimal-intervention check (`N surface challenges -> 1 unifying mechanism -> 1 minimal repair` overrides `tech-paper-template` module padding), and enforce the 4-part anti-circularity checklist on any diagnostic ruler.
 1. Freeze the 1-sentence core conflict (`G.3`) and 2 to 3 sentence contribution statement (`G.2`).
 2. Map every claim to exact experimental evidence (`G.4`): dataset, split, baseline, denominator, CI/error bar, and provenance artifact path.
 3. Verify paragraph-level structure: one point per paragraph (`S.1`), 5 to 8 lines single-column / up to ~14 lines two-column (`S.2`), no method hyperparameters leaked into Introduction (`S.4`), Related Work placed before Conclusion by default in 2 to 3 crisp `\paragraph{}` blocks (`S.8`, `S.9`), Conclusion adding implications beyond the Abstract (`S.10`), and zero subsubsections or lone subsections (`S.12`).
@@ -86,7 +88,7 @@ uv run --no-project --with pymupdf --with pillow python -B \
 
 ## Handoff Contract: Figure & Table Plan (to `academic-figures`)
 
-Whenever a writing pass identifies or revises a figure or table, output this compact block so `paper-illustrator` / `academic-figures` can execute without guesswork. **Anti-slop brief rule:** for CV/3D/video Figure 1 or front-door teasers, always specify real input RGB photographs + real model output map/crop paths (`>= 55%` visual area); never prescribe web-style KPI progress bars, Notion callout stripes, or prose bullet lists inside figure canvases.
+Whenever a writing pass identifies or revises a figure or table, output this compact block so `paper-illustrator` / `academic-figures` can execute without guesswork. **Frame-ownership & anti-slop brief rule:** Figure 1 must establish a memorable empirical phenomenon, failure law, geometric invariant, or diagnostic ruler contrast rather than a generic box-and-arrow architecture pipeline; for CV/3D/video Figure 1 or front-door teasers, always specify real input RGB photographs + real model output map/crop paths (`>= 55%` visual area); never prescribe web-style KPI progress bars, Notion callout stripes, or prose bullet lists inside figure canvases.
 
 ```markdown
 ### Figure / Table Plan Entry

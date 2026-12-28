@@ -1,10 +1,10 @@
-# Two-Tier Record Contract: Repo/`orx` vs. Obsidian Vault
+# Two-Tier Record Contract: Git-Native Repo vs. Obsidian Vault
 
-Keep high-density execution artifacts in the Git repository and `orx.db`; keep high-level direction, logic chains, decisions, negative-result lessons, and reusable knowledge in Obsidian Vault.
+Keep high-density execution artifacts in the Git repository and external `<artifact-root>`; keep high-level direction, logic chains, decisions, negative-result lessons, and reusable knowledge in Obsidian Vault.
 
 ## 1. Surface Placement
 
-- **Repo (`orx/<slug>` + `evidence/<slug>`) + `orx.db` + external artifact store:** Code diffs, full configs, raw training/inference logs, per-sample JSON/CSV, full ablation tables, `PROVENANCE.json`, full audit reports, intermediate figures, and checkpoints.
+- **Repo (`exp/<slug>` + `evidence/<slug>`) + `<artifact-root>/<project-slug>/`:** Code diffs, `PRERUN_PLAN.json`, full configs, raw training/inference logs, per-sample JSON/CSV, full ablation tables, `PROVENANCE.json`, full audit reports, intermediate figures, and checkpoints.
 - **Obsidian `<project-notes>/<Project>.md` (`## Recent Experiment Sync`):** High-level direction, active claims and boundaries, key turns, and compact verified milestone entries only. Never dump raw logs, large per-scene tables, or unverified intermediate runs into Vault.
 - **Obsidian `<literature-notes>/`:** Literature reading guides, cross-paper comparisons, collision scans, and claim-boundary mappings (must follow `<classification-contract>` 4 required Research fields; PDFs stay in the external library).
 - **Obsidian `<knowledge-notes>/`:** Reusable cross-project mathematical derivations, geometric/physical mechanisms, and methodological pitfalls (4 required Knowledge fields; never tied to one disposable run ID).
@@ -16,7 +16,7 @@ Keep high-density execution artifacts in the Git repository and `orx.db`; keep h
   1. An experiment milestone passes the independent audit gate;
   2. A decisive negative result or circuit-breaker stop concludes a direction;
   3. Research direction, target venue, or core claim scope changes.
-- **Do NOT sync to Obsidian for:** routine bug fixes, environment/retry failures, or unverified intermediate runs (keep those in `orx.db`, repo branches, and working session logs; never append Vault log lines when no Vault note changed).
+- **Do NOT sync to Obsidian for:** routine bug fixes, environment/retry failures, or unverified intermediate runs (keep those in repository branches and working session logs; never append Vault log lines when no Vault note changed).
 
 ## 3. Mandatory Vault Entry Format ("Conclusion + Limit + 4-Tuple Pointer")
 
@@ -24,8 +24,8 @@ Every entry added to `<project-notes>/<Project>.md` `## Recent Experiment Sync` 
 1. **1-3 concise sentences of plain-language conclusion** with explicit evidence level.
 2. **1 sentence of scope limits** (or for negative results: `hypothesis -> failure boundary -> lesson not to repeat`).
 3. **Exact 4-tuple pointer** (allowing `"N/A: <reason>"` plus archive path & SHA-256 for pre-repo probes or no-run direction shifts):
-   - `orx_project_id` (full UUID, or `"N/A: <reason>"`)
-   - `run_id` / `exp_id` (or `"N/A: <reason>"`)
+   - `project_slug` / repository path (or legacy `orx_project_id`)
+   - `exp_id` / `run_id` (or `"N/A: <reason>"`)
    - `run_branch@run_commit` and `evidence_branch@evidence_commit` (or archive path + SHA-256)
    - Repo-relative or archive report & `PROVENANCE.json` path
 

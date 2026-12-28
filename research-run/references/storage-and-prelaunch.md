@@ -1,50 +1,53 @@
-# Storage Placement, Run Modes & Formal `orx` Pre-Launch Procedure
+# Storage Placement, Stage 0 Probing & Git-Native Pre-Launch Procedure
 
 ## 1. Storage Track vs. Run Mode (Independent Axes)
 
-Storage placement (formal `orx`-tracked Git repository vs. pre-repo archive) is **independent** of launch rigor (exploratory vs. confirmatory). A formal `orx`-tracked project may run lightweight exploratory experiments; a confirmatory test requires a complete pre-run plan regardless of storage track.
+Storage placement (formal Git repository vs. pre-repo archive) is **independent** of launch rigor (exploratory vs. confirmatory). A formal Git project may run lightweight exploratory experiments; a confirmatory test requires a verified Stage 0 probe and a frozen pre-run plan regardless of storage track.
 
-### 1a. Storage Placement (Formal Project vs. Pre-Repo Probe)
+### 1a. Storage Placement (Formal Git Repository vs. Pre-Repo Probe)
 
 - **Formal research project (multi-round experiments or paper-bound work):**
-  - Live in a dedicated local Git repository under the approved project root, registered once in `orx.db` so `orx` tracks the experiment tree, immutable commit snapshots, and `run_id` ledger.
-  - **One-time local registration (verified against `orx 0.2.32`):**
-    1. Prepare or clone the local Git repository and confirm `main` / baseline commit is clean.
-    2. In `orx 0.2.32`, local repository import in `orx up` invokes `/api/project-path/pick` (macOS native `choose folder` dialog; typed path input is for remote SSH only), `orx project import` accepts `.orx` bundles/links only, and `orx project create` requires a new or empty directory. Therefore, local repository registration requires the research owner to select the folder manually in `orx up`.
-    3. Before confirming import in `orx up`, verify GitHub publication/sync stays off unless explicitly requested, and confirm Git initialization does not alter existing remotes or branches.
-    4. After folder selection, run `orx projects --json` to capture the full project UUID, configure the run command via `orx project edit <project-uuid> --run-command '<cmd>'`, and shut down `orx up`. Any script or agent spawning an ephemeral `orx up` process must terminate its own PID on every exit path (for example via shell `trap`).
+  - Live in a dedicated local Git repository under the approved project root, with `main` (or baseline branch) kept clean.
+  - Keep large binary outputs, checkpoints, raw per-sample JSON shards, and rendered media outside Git under `<artifact-root>/<project-slug>/<run_id>/` (protected by `.gitignore` and indexed by path + 64-char SHA-256 in `PROVENANCE.json`).
+  - Use a clean two-branch immutable topology:
+    1. `exp/<slug>`: holds the frozen pre-run plan (`PRERUN_PLAN.json`) and exact code executed (`run_commit`). Once the run emits experimental results, `exp/<slug>` and `run_commit` are **permanently immutable** (legacy `orx/<slug>` branches obey the same contract).
+    2. `evidence/<slug>`: holds post-run `PROVENANCE.json`, deterministic Markdown/table reports, and independent audit records (`evidence_commit`).
 - **Pre-repo exploratory or one-off falsification probe (no repo yet):**
-  - Do **not** register in `orx`. Place code and outputs strictly under `<archive-root>/<YYYY-MM-DD>-<topic>/` (never `/tmp/`). Promote to a dedicated Git repo + `orx` only when the research owner opens a formal project.
+  - Place code, pre-run notes, and outputs strictly under `<archive-root>/<YYYY-MM-DD>-<topic>/` (never `/tmp/`). Promote to a dedicated Git repository when multi-round development begins.
 
-### 1b. Run Mode: Exploratory vs. Confirmatory (Prospective Only)
+### 1b. Run Mode: Exploratory vs. Confirmatory
 
-Applies prospectively to **new tasks and new stages only**; never retroactively alters in-flight runs, active study plans, or historical records.
-
-- **Exploratory run (allowed in formal `orx` projects and pre-repo archives):**
-  - Before launch, state only: (1) purpose or question, (2) budget (compute, time, or scope), and (3) stopping or promotion/escalation criteria.
-- **Confirmatory run (testing a hypothesis or claim):**
-  - **Pre-run plan & preservation:** Write or cite an existing complete plan, preserve it immutably before execution (committed in `run_commit`, an immutable prior commit, or a frozen pre-run archive file with hash), and cite it in the `orx` experiment `--description` when tracked in `orx`.
-  - **Required 6 plan elements:** (1) hypothesis, (2) strongest plausible alternative explanation(s), (3) discriminating predictions separating them, (4) data, metrics, and controls, (5) failure or falsification criteria, and (6) decision mapping across possible outcomes.
-  - **Gap-fill & authority boundary:** Fill any missing required element before running. Technical details may be completed within existing authorization; changes to research direction, core hypothesis, or main evaluation criteria require the research owner's decision.
-  - **Post-run discipline:** Disclose any deviations from the preserved pre-run plan, their reasons, and their impact. Treat post-hoc patterns as exploratory findings until independently verified in a new confirmatory run.
+- **Exploratory run (`R1`, allowed in Git repos and pre-repo archives):**
+  - Before launch, state: (1) purpose or question, (2) budget (compute, time, or scope), and (3) stopping or promotion criteria.
+- **Confirmatory run (`R2`, testing a hypothesis, mechanism, ruler, or paper claim):**
+  - **Stage 0 Controlled Probe Prerequisite:** Before scaling to multi-hour GPU training or full-benchmark sweeps, isolate and verify the hypothesized failure mechanism, operator behavior, or geometric invariant in a fast Stage 0 probe:
+    - `synthetic_controlled`: synthetic mathematical, projective, or physical test with known ground-truth parameters (for operators, gauges, invariants, or rulers);
+    - `frozen_backbone_counterfactual`: zero-training counterfactual or representation intervention on frozen pretrained weights (mandatory when studying foundation-model bottlenecks where tiny from-scratch toy networks would distort visual priors);
+    - `analytical_proof_check`: formal or numerical verification script cross-checking theoretical bounds or identities.
+  - **Frozen `PRERUN_PLAN.json`:** Record and commit `PRERUN_PLAN.json` inside `run_commit` (or hash-locked archive file) before launching compute, and validate it deterministically:
+    ```bash
+    python3 -B <skill-dir>/scripts/check_prerun_gate.py PRERUN_PLAN.json --repo <repo_dir> --json
+    ```
+  - **Required `PRERUN_PLAN.json` elements:**
+    1. `exp_id`, `parent_exp_id`, and `archetype` (`A_mechanism_minimal_repair`, `B_problem_ruler_baseline`, `C_invariant_bound_consequence`, or `D_rigorous_negative_boundary`);
+    2. Core 6 preregistration elements: `hypothesis`, `competing_explanation`, `discriminating_prediction`, `data_metrics_controls` (including `ruler_validation` with `backbone_independence`, `parametric_invariance_test`, and `external_anchor` whenever proposing or evaluating a diagnostic metric/ruler), `falsification_criteria`, and `decision_map`;
+    3. `durability_claim`: `three_year_replacement_survival` (why a future 10x larger model still needs this problem constraint, ruler, mechanism, or falsification boundary) and `minimal_intervention_scope` (why no redundant modules are bundled);
+    4. `stage0_probe`: `mode`, `evidence_path_or_commit`, and `isolated_mechanism`.
+  - **Post-run discipline:** Disclose any deviations from `PRERUN_PLAN.json`, their reasons, and their impact. Treat post-hoc patterns as exploratory findings until independently verified in a new confirmatory run.
 
 ## 2. Pre-Launch Checklist (Mandatory Before Every Formal Run)
 
-1. **Resolve exact IDs:** Run `orx projects --json` and always pass the **full project UUID** (never a short prefix). Confirm target research line, `parent_exp_id`, and human authorization before large sweeps or new compute spend.
-2. **Load authoritative runtime manuals:** `orx skill orx-experiment-tree`, `orx skill orx-git`, and `orx compute instructions show`.
-3. **Isolate execution & inject explicit skill paths:**
-   - Work in an isolated worktree or branch context (`git worktree add` or isolated subagent workspace) rather than mutating dirty checkouts or frozen baselines.
-   - Inject literal resolved absolute paths in worker briefs (never unexpanded variables or worktree-relative guesses), verify readability before dispatch, and pass exact `orx_project_id` (full UUID), `parent_exp_id`, allowed repo/branch scope, and compute limits:
+1. **Confirm lineage & compute manual:** Verify `parent_exp_id`, read the local compute manual, and confirm human authorization before large sweeps or new compute tiers.
+2. **Isolate execution & inject explicit skill paths:**
+   - Work in an isolated `git worktree` or clean branch checkout (`exp/<slug>`) rather than mutating dirty checkouts or frozen baselines.
+   - Inject literal resolved absolute paths in worker briefs (never unexpanded variables), verify readability before dispatch, and pass exact `project_slug`, `exp_id`, `parent_exp_id`, allowed repo/branch scope, and compute limits:
      - Implementation / exploration executor: `research-run/SKILL.md`, `research-acceptance/SKILL.md`, `research-acceptance/references/numeric-reports.md` (plus local weight-cache skill when pretrained weights are involved).
+     - Read-only pre-run challenger: `research-run/SKILL.md`, `academic-writing/references/high-durability-archetypes.md`.
      - Read-only status inspector: `research-status/SKILL.md`.
      - Independent read-only pre-acceptance reviewer: `research-acceptance/SKILL.md`.
-4. **Branch, edit, and commit cleanly on `orx/<slug>`:**
-   - Create node: `orx create-experiment <project-uuid> --title '<short delta>' --parent <parent_exp_id> --description '<exploratory purpose/budget/stop rule, or confirmatory plan citation and delta>'` (omit `--parent` only for first root baseline, or pass `--baseline` for a new root).
-   - Check out `orx/<slug>` inside the isolated worktree; never modify `main` or frozen baselines.
-   - Stage task files only, verify clean `git status --short`, and commit locally (**zero AI attribution**, no `Co-Authored-By`, no emojis, **no auto-push**). Record SHA as `run_commit`.
-   - **Immutability (`orx-git`):** Once a run answers an experiment, `orx/<slug>` and `run_commit` are **permanently immutable**. Save post-run reports/audits on `evidence/<slug>` (`evidence_commit`), and place code fixes on a new child node via `orx create-experiment`.
-5. **Launch compute cleanly:**
-   - Execute via `orx exp run --backend local <exp_id>` so `orx.db` records `run_commit`, `run_id`, and logs while driving approved remote compute.
-   - Never run heavy GPU training locally on the controller. Warm-load weights once per process, flush stdout every 30-60 s, obey Colab retention rules, and never use dummy keep-alive loops.
-   - Keep large checkpoints/media `.gitignore`d (stored in local experiment folders or remote artifact store) and indexed by path + SHA-256 in `PROVENANCE.json`.
-   - When an approved remote scheduler bridge is deployed, route through that single bridge (binding `ORX_RUN_ID` to Slurm job ID or Colab session) and never submit concurrently via raw `sbatch`.
+3. **Validate `PRERUN_PLAN.json` & commit `run_commit` on `exp/<slug>`:**
+   - Run project unit/contract smoke tests and `check_prerun_gate.py PRERUN_PLAN.json --repo <repo_dir>`.
+   - Stage task files only, verify clean `git status --short`, and commit locally (**zero AI attribution**, no `Co-Authored-By`, no emojis, zero `U+2014` em-dashes, **no auto-push**). Record exact 40-char SHA as `run_commit`.
+4. **Launch compute cleanly:**
+   - Never run heavy GPU training locally on the controller. Warm-load weights once per process, flush stdout every 30-60 s, checkpoint off-VM every ~15 min or per batch, obey Colab session retention rules, and never use dummy keep-alive loops.
+   - Keep large checkpoints/media `.gitignore`d under `<artifact-root>/<project-slug>/<run_id>/` and index every artifact by path + 64-char SHA-256 in `PROVENANCE.json` on `evidence/<slug>`.

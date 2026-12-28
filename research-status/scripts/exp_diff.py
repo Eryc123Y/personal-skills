@@ -193,36 +193,45 @@ def compare_bundles(parent: dict[str, Any], child: dict[str, Any]) -> dict[str, 
     }
 
 
+def _load_git_ref_json(repo_dir: Path, ref_spec: str) -> dict[str, Any]:
+    if ":" not in ref_spec:
+        raise ValueError(f"Expected <git_ref>:<repo_relative_json_path>, got {ref_spec!r}")
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "show", ref_spec],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git show {ref_spec} failed in {repo_dir}: {proc.stderr.strip()[:200]}")
+    data = json.loads(proc.stdout)
+    if not isinstance(data, dict):
+        raise ValueError(f"JSON root in {ref_spec} must be an object")
+    return data
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Deterministic parent-child experiment metric differ.")
     ap.add_argument("parent", nargs="?", help="Parent run JSON file or directory")
     ap.add_argument("child", nargs="?", help="Child run JSON file or directory")
-    ap.add_argument("--orx-runs", nargs=2, metavar=("PARENT_RUN_ID", "CHILD_RUN_ID"), help="Fetch read-only via `orx metrics`")
+    ap.add_argument(
+        "--git-refs",
+        nargs=3,
+        metavar=("REPO_DIR", "PARENT_REF_PATH", "CHILD_REF_PATH"),
+        help="Compare JSON blobs directly across Git refs via `git show <ref>:<path>`",
+    )
     ap.add_argument("--json", action="store_true", help="Output JSON")
     ap.add_argument("--strict", action="store_true", help="Exit 1 on denominator mismatch or NaN/Inf")
     args = ap.parse_args()
 
-    if args.orx_runs:
-        orx_cand = Path.home() / ".local/bin/orx"
-        cmd = [str(orx_cand) if orx_cand.is_file() else "orx", "metrics", args.orx_runs[0], args.orx_runs[1], "--json"]
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
-        if proc.returncode != 0 or not proc.stdout.strip():
-            out = {"comparable": False, "status": "unavailable (no Trackio metrics logged)", "stderr": proc.stderr.strip()[:240]}
-            print(json.dumps(out, ensure_ascii=False, indent=2))
-            return 1 if args.strict else 0
-        raw = json.loads(proc.stdout)
-        if isinstance(raw, dict):
-            p_bundle = raw.get("parent") if isinstance(raw.get("parent"), dict) else {}
-            c_bundle = raw.get("child") if isinstance(raw.get("child"), dict) else {}
-        elif isinstance(raw, list) and len(raw) >= 2 and isinstance(raw[0], dict) and isinstance(raw[1], dict):
-            p_bundle, c_bundle = raw[0], raw[1]
-        else:
-            out = {"comparable": False, "status": "invalid_orx_metrics_payload", "payload_type": type(raw).__name__}
-            print(json.dumps(out, ensure_ascii=False, indent=2))
-            return 1 if args.strict else 0
+    if args.git_refs:
+        repo_p = Path(args.git_refs[0])
+        p_bundle = _load_git_ref_json(repo_p, args.git_refs[1])
+        c_bundle = _load_git_ref_json(repo_p, args.git_refs[2])
     else:
         if not args.parent or not args.child:
-            ap.error("Provide <parent> <child> paths or --orx-runs PARENT_RUN_ID CHILD_RUN_ID")
+            ap.error("Provide <parent> <child> paths or --git-refs REPO_DIR PARENT_REF:PATH CHILD_REF:PATH")
         p_bundle = _load_run_bundle(args.parent)
         c_bundle = _load_run_bundle(args.child)
 

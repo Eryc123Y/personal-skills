@@ -7,9 +7,9 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 ### Research Harness & Tooling
 | Skill | Purpose |
 |---|---|
-| `research-run` | Research harness launch rules, Colab T4/L4 retention, weight cache policy, reproducible numeric reporting, and `orx` workflow |
-| `research-acceptance` | Independent read-only audit gate, reproducible numeric reporting (`scripts/report_numbers.py`), provenance bundle, and two-tier Obsidian sync |
-| `research-status` | Read-only experiment status, Colab T4/L4 runtime separation, and comparable parent/child metrics via `orx` |
+| `research-run` | Git-Native research launch rules, Stage 0 controlled mechanism probing, deterministic `PRERUN_PLAN.json` gate (`scripts/check_prerun_gate.py`), Colab T4/L4 retention, weight cache policy, and reproducible numeric reporting |
+| `research-acceptance` | Independent read-only audit gate, reproducible numeric reporting (`scripts/report_numbers.py`), deterministic `PROVENANCE.json` validator (`scripts/check_provenance.py`), ruler anti-circularity audit, and two-tier Obsidian sync |
+| `research-status` | Read-only Git-Native experiment status, Colab T4/L4 runtime separation, and deterministic cross-branch metric diffing (`scripts/exp_diff.py --git-refs`) |
 
 ### Product Management
 | Skill | Purpose |
@@ -53,7 +53,7 @@ Eric's personal, cross-client skills and agent harness. Vercel `skills` CLI mana
 ## Research workflow deployment
 
 Codex and Antigravity research instructions describe how to choose a skill.
-Project plans and OpenResearch runs record experiment decisions and evidence.
+Git-Native experiment branches (`exp/<slug>` and `evidence/<slug>`) record frozen pre-run plans, immutable execution commits, and verified provenance bundles.
 This repository maintains `paper-analyzer` for reading individual papers;
 `deep-research` is now installed directly from upstream `google-gemini/demolab`.
 
