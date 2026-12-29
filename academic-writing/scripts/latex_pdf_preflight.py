@@ -738,7 +738,7 @@ def audit_paper_pdf(
                 )
             )
 
-        # 2. PDF metadata anonymity check
+        # 2. PDF metadata & internal object/raw-byte host-path anonymity check
         meta = doc.metadata or {}
         if anonymous:
             for field in ("author", "subject"):
@@ -754,6 +754,34 @@ def audit_paper_pdf(
                         None,
                         f"PDF metadata `{field}` is non-empty in anonymous mode: '{val[:80]}'.",
                         val[:120],
+                    )
+                )
+            raw_pdf_txt = pdf_path.read_bytes().decode("latin-1", errors="ignore")
+            obj_parts = [raw_pdf_txt]
+            for xref in range(1, doc.xref_length()):
+                try:
+                    obj_parts.append(doc.xref_object(xref, compressed=False))
+                except Exception:
+                    continue
+            combined_obj_txt = "\n".join(obj_parts)
+            host_path_re = re.compile(
+                r"(?:/PTEX\.FileName\s*\([^)]*\)|/(?:Users|home)/[A-Za-z0-9._-]+/[^\s)<>]{2,}|[A-Za-z]:\\\\Users\\\\[A-Za-z0-9._-]+\\\\[^\s)<>]{2,})"
+            )
+            leaked_paths: list[str] = []
+            for hm in host_path_re.finditer(combined_obj_txt):
+                hs = re.sub(r"\s+", "", hm.group(0))[:140]
+                if hs not in leaked_paths:
+                    leaked_paths.append(hs)
+                if len(leaked_paths) >= 12:
+                    break
+            if leaked_paths:
+                findings.append(
+                    Finding(
+                        "FAIL",
+                        "PDF.ANON.OBJ_PATH",
+                        None,
+                        f"PDF internal objects leak {len(leaked_paths)}+ host filesystem path(s) in anonymous mode (e.g. pdfTeX /PTEX.FileName; add `\\ifdefined\\pdfsuppressptexinfo\\pdfsuppressptexinfo=15\\relax\\fi` to preamble): {leaked_paths[0]}",
+                        "; ".join(leaked_paths[:3]),
                     )
                 )
 
