@@ -474,6 +474,94 @@ def _detect_endmatter_page(pages_text: list[str]) -> tuple[int | None, int]:
     return None, total
 
 
+def _measure_main_body_overflow(
+    doc: pymupdf.Document,
+    pages_text: list[str],
+    page_limit: int,
+    main_body_pages: int,
+) -> dict[str, Any]:
+    """Quantify overflow body lines, vertical pt span, and widow tail lines past page_limit (HB-028)."""
+    first_line_counts: collections.Counter[str] = collections.Counter()
+    for txt in pages_text:
+        nn = [ln.strip() for ln in txt.splitlines() if ln.strip() and not re.fullmatch(r"\d+", ln.strip())]
+        if nn:
+            first_line_counts[nn[0]] += 1
+    running_headers = {
+        line for line, cnt in first_line_counts.items()
+        if cnt >= 2 and len(line) <= 110
+    }
+
+    overflow_lines: list[tuple[int, int, float, float, str]] = []
+    reached_endmatter = False
+    for pnum in range(page_limit + 1, min(len(doc), main_body_pages) + 1):
+        if reached_endmatter:
+            break
+        page = doc[pnum - 1]
+        pw = float(page.rect.width or 612.0)
+        ph = float(page.rect.height or 792.0)
+        raw_lines: list[tuple[float, float, float, float, str]] = []
+        for blk in page.get_text("dict").get("blocks", []):
+            if blk.get("type") != 0:
+                continue
+            for ln in blk.get("lines", []):
+                txt = re.sub(
+                    r"\s+",
+                    " ",
+                    "".join(str(sp.get("text") or "") for sp in ln.get("spans", [])),
+                ).strip()
+                if not txt:
+                    continue
+                x0, y0, x1, y1 = (float(v) for v in ln.get("bbox", (0.0, 0.0, 0.0, 0.0)))
+                if re.fullmatch(r"\d+", txt) and (x1 <= pw * 0.13 or y1 <= ph * 0.09 or y0 >= ph * 0.895):
+                    continue
+                if y1 <= ph * 0.095 and (txt in running_headers or VENUE_SUBJECT_ALLOW_RE.match(txt)):
+                    continue
+                raw_lines.append((x0, y0, x1, y1, txt))
+
+        has_left = any(x1 <= pw * 0.52 for _x0, _y0, x1, _y1, _t in raw_lines)
+        has_right = any(x0 >= pw * 0.48 for x0, _y0, _x1, _y1, _t in raw_lines)
+        two_col = has_left and has_right
+
+        ordered: list[tuple[int, float, float, float, float, str]] = []
+        for x0, y0, x1, y1, txt in raw_lines:
+            col = (1 if (x0 + x1) * 0.5 >= pw * 0.5 else 0) if two_col else 0
+            ordered.append((col, round(y0, 1), round(x0, 1), x0, y0, y1, txt))
+        ordered.sort(key=lambda item: (item[0], item[1], item[2]))
+
+        # Merge horizontal fragments (e.g. section number "2" + title, or inline math spans) on the same visual row.
+        merged_rows: list[tuple[int, float, float, list[tuple[float, str]]]] = []
+        for col, _ry, _rx, x0, y0, y1, txt in ordered:
+            ymid = 0.5 * (y0 + y1)
+            if merged_rows and merged_rows[-1][0] == col and abs(ymid - 0.5 * (merged_rows[-1][1] + merged_rows[-1][2])) <= 4.5:
+                prev_col, py0, py1, frags = merged_rows[-1]
+                frags.append((x0, txt))
+                merged_rows[-1] = (prev_col, min(py0, y0), max(py1, y1), frags)
+            else:
+                merged_rows.append((col, y0, y1, [(x0, txt)]))
+
+        for col, y0, y1, frags in merged_rows:
+            frags.sort(key=lambda item: item[0])
+            row_txt = re.sub(r"\s+", " ", " ".join(t for _x, t in frags)).strip()
+            if ENDMATTER_HEADING_RE.match(row_txt):
+                reached_endmatter = True
+                break
+            overflow_lines.append((pnum, col, y0, y1, row_txt))
+
+    col_spans: dict[tuple[int, int], list[float]] = {}
+    for pnum, col, y0, y1, _txt in overflow_lines:
+        bounds = col_spans.setdefault((pnum, col), [y0, y1])
+        bounds[0] = min(bounds[0], y0)
+        bounds[1] = max(bounds[1], y1)
+    vertical_pt = sum(max(0.0, b[1] - b[0]) for b in col_spans.values())
+
+    return {
+        "overflow_pages": max(0, main_body_pages - page_limit),
+        "overflow_body_lines": len(overflow_lines),
+        "overflow_vertical_pt": round(vertical_pt, 1),
+        "widow_tail_lines": [t[:110] for *_rest, t in overflow_lines[-2:]],
+    }
+
+
 def _span_collision_samples(page: pymupdf.Page) -> list[str]:
     """Detect severe non-math text-on-text collisions between distinct lines."""
     spans: list[dict[str, Any]] = []
@@ -718,14 +806,29 @@ def audit_paper_pdf(
         endmatter_page, main_body_pages = _detect_endmatter_page(pages_text)
 
         # 1. Page budget checks
+        page_overflow: dict[str, Any] | None = None
         if page_limit is not None and main_body_pages > page_limit:
+            page_overflow = _measure_main_body_overflow(doc, pages_text, page_limit, main_body_pages)
+            tail_q = (
+                f'; widow tail: "{page_overflow["widow_tail_lines"][-1]}"'
+                if page_overflow["widow_tail_lines"]
+                else ""
+            )
             findings.append(
                 Finding(
                     "FAIL",
                     "PAGE.LIMIT",
                     main_body_pages,
-                    f"Estimated main body is {main_body_pages} page(s), exceeding --page-limit {page_limit}.",
-                    f"total_pages={total_pages}, endmatter_start={endmatter_page}",
+                    (
+                        f"Estimated main body is {main_body_pages} page(s), exceeding --page-limit {page_limit} "
+                        f"by {page_overflow['overflow_pages']} page(s) / {page_overflow['overflow_body_lines']} body line(s) "
+                        f"(~{page_overflow['overflow_vertical_pt']:.1f}pt vertical span){tail_q}."
+                    ),
+                    (
+                        f"total_pages={total_pages}, endmatter_start={endmatter_page}, "
+                        f"overflow_lines={page_overflow['overflow_body_lines']}, "
+                        f"overflow_pt={page_overflow['overflow_vertical_pt']:.1f}"
+                    ),
                 )
             )
         if total_page_limit is not None and total_pages > total_page_limit:
@@ -938,6 +1041,7 @@ def audit_paper_pdf(
         "endmatter_start_page": endmatter_page,
         "page_limit": page_limit,
         "total_page_limit": total_page_limit,
+        "page_overflow": page_overflow,
         "page_reports": page_reports,
     }
     return summary, findings
