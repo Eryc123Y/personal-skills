@@ -780,7 +780,7 @@ def audit_paper_pdf(
                         "FAIL",
                         "PDF.ANON.OBJ_PATH",
                         None,
-                        f"PDF internal objects leak {len(leaked_paths)}+ host filesystem path(s) in anonymous mode (e.g. pdfTeX /PTEX.FileName; add `\\ifdefined\\pdfsuppressptexinfo\\pdfsuppressptexinfo=15\\relax\\fi` to preamble): {leaked_paths[0]}",
+                        f"PDF internal objects leak {len(leaked_paths)}+ host filesystem path(s) in anonymous mode (e.g. pdfTeX /PTEX.FileName; add `\\ifdefined\\pdfsuppressptexinfo\\pdfsuppressptexinfo=15\\\\relax\\\\fi` to preamble): {leaked_paths[0]}",
                         "; ".join(leaked_paths[:3]),
                     )
                 )
