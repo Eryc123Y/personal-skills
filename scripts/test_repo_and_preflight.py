@@ -26,6 +26,7 @@ PREFLIGHT_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "typst_preflight
 DECK_CHECK_SCRIPT = REPO_ROOT / "typst-writer" / "scripts" / "typst_deck_check.py"
 FETCH_CFP_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "fetch_venue_rules.py"
 CHECK_MANUSCRIPT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "check_manuscript.py"
+VERIFY_PROOFS_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "verify_proofs.py"
 EXTRACT_PROTO_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "extract_protocol_bindings.py"
 LATEX_PREFLIGHT_SCRIPT = REPO_ROOT / "academic-writing" / "scripts" / "latex_pdf_preflight.py"
 FIGCHECK_SCRIPT = REPO_ROOT / "academic-figures" / "scripts" / "figcheck.py"
@@ -2051,6 +2052,100 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
                 self.assertTrue(any("unresolved width" in msg for msg in rg3["opts_errs"]), rg3)
                 self.assertIn("fwd", rg3["tiny_m32"], rg3)
                 self.assertIn("longindependentlabel", rg3["tiny_m32"], rg3)
+
+    def test_verify_proofs_three_layer_and_anticheat(self) -> None:
+        """Verify 3-layer proof spec stub extraction, statement drift, CAS/SMT gate, and Lean 4 anti-cheat checks."""
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{a2026,\n  title={Paper},\n  booktitle={ICML},\n  year={2026}\n}\n", encoding="utf-8")
+            tex = tdir / "paper.tex"
+            tex.write_text(
+                "\\begin{abstract}\nClean.\n\\end{abstract}\n"
+                "\\section{Theory}\nClean \\citep{a2026}.\n"
+                "\\begin{proposition}[Scale Invariance]\n\\label{prop:scale}\nFor $a > 0$, $\\eta(a d) = \\eta(d)$.\n\\end{proposition}\n"
+                "\\iffalse\n\\begin{theorem}\\label{thm:inactive}Dead branch.\\end{theorem}\n\\fi\n",
+                encoding="utf-8",
+            )
+            stub = tdir / "proof_spec.json"
+            p_stub = subprocess.run(
+                [sys.executable, "-B", str(VERIFY_PROOFS_SCRIPT), str(tex), "--extract-stub", str(stub)],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_stub.returncode, 0, p_stub.stderr)
+            spec_obj = json.loads(stub.read_text(encoding="utf-8"))
+            self.assertEqual(len(spec_obj["claims"]), 1)
+            self.assertEqual(spec_obj["claims"][0]["id"], "prop:scale")
+
+            # 1. Valid `cas_and_smt` tier passes end-to-end via both verify_proofs.py and check_manuscript.py --proof-spec
+            cas_py = tdir / "check_cas.py"
+            cas_py.write_text(
+                "import json\nprint(json.dumps({'ok': True, 'results': [{'proposition': 'prop:scale', 'status': 'PASS'}]}))\n",
+                encoding="utf-8",
+            )
+            spec_obj["cas_script"] = "check_cas.py"
+            spec_obj["cas_packages"] = []
+            spec_obj["claims"][0]["tier"] = "cas_and_smt"
+            spec_obj["claims"][0]["tier_reason"] = "Symbolic rational identity check without Mathlib integration prerequisites."
+            spec_obj["claims"][0]["assumptions"] = ["a > 0", "S(d) != 0"]
+            stub.write_text(json.dumps(spec_obj, indent=2), encoding="utf-8")
+
+            p_ok = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex), "--bib", str(bib), "--proof-spec", str(stub), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout or p_ok.stderr)
+            rep_ok = json.loads(p_ok.stdout)
+            self.assertEqual(rep_ok["proof_spec_claims_verified"], 1)
+
+            # 2. Editing even one symbol in LaTeX triggers PROOF.STATEMENT_DRIFT
+            tex_drift = tdir / "paper_drift.tex"
+            tex_drift.write_text(tex.read_text(encoding="utf-8").replace("a > 0", "a \\ge 0"), encoding="utf-8")
+            p_drift = subprocess.run(
+                [sys.executable, "-B", str(VERIFY_PROOFS_SCRIPT), str(tex_drift), "--proof-spec", str(stub), "--skip-exec", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_drift.returncode, 1)
+            self.assertIn("PROOF.STATEMENT_DRIFT", {f["rule"] for f in json.loads(p_drift.stdout)["findings"]})
+
+            # 3. Adding an unbound theorem in LaTeX triggers PROOF.UNBOUND_CLAIM
+            tex_extra = tdir / "paper_extra.tex"
+            tex_extra.write_text(
+                tex.read_text(encoding="utf-8") + "\n\\begin{lemma}\\label{lem:new}New.\\end{lemma}\n",
+                encoding="utf-8",
+            )
+            p_unbound = subprocess.run(
+                [sys.executable, "-B", str(VERIFY_PROOFS_SCRIPT), str(tex_extra), "--proof-spec", str(stub), "--skip-exec", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_unbound.returncode, 1)
+            self.assertIn("PROOF.UNBOUND_CLAIM", {f["rule"] for f in json.loads(p_unbound.stdout)["findings"]})
+
+            # 4. Static Lean 4 anti-cheat catches missing autoImplicit=false, sorry/native_decide/axiom, and missing `example` witness
+            bad_lean = tdir / "BadProof.lean"
+            bad_lean.write_text(
+                "-- sorry in comment is ignored\n"
+                "/- nested /- sorry -/ block comment ignored -/\n"
+                "theorem scale_inv : 1 = 1 := by sorry\n"
+                "theorem fast_cheat : True := by native_decide\n",
+                encoding="utf-8",
+            )
+            lean_spec = json.loads(stub.read_text(encoding="utf-8"))
+            lean_spec["claims"][0]["tier"] = "lean4_only"
+            lean_spec["claims"][0]["lean_file"] = "BadProof.lean"
+            lean_spec["claims"][0]["lean_theorems"] = ["scale_inv", "missing_thm"]
+            lean_spec_p = tdir / "lean_bad_spec.json"
+            lean_spec_p.write_text(json.dumps(lean_spec), encoding="utf-8")
+            p_lbad = subprocess.run(
+                [sys.executable, "-B", str(VERIFY_PROOFS_SCRIPT), str(tex), "--proof-spec", str(lean_spec_p), "--skip-exec", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_lbad.returncode, 1)
+            lbad_rules = {f["rule"] for f in json.loads(p_lbad.stdout)["findings"]}
+            self.assertIn("PROOF.LEAN_AUTO_IMPLICIT", lbad_rules)
+            self.assertIn("PROOF.LEAN_FORBIDDEN_TOKEN", lbad_rules)
+            self.assertIn("PROOF.LEAN_DECL_MISSING", lbad_rules)
+            self.assertIn("PROOF.LEAN_MISSING_WITNESS", lbad_rules)
 
 
 if __name__ == "__main__":

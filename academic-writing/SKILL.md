@@ -39,7 +39,8 @@ Read only the reference needed for the current phase:
 | Planning, outlining, drafting, passage critique, LaTeX formatting, BibTeX cleanup | [references/princeton-writing-guide.md](references/princeton-writing-guide.md) | `scripts/check_manuscript.py` |
 | Live official CFP requirements check (with automatic search fallback) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/fetch_venue_rules.py` |
 | Clean build, log summary, full-paper PDF layout, page budget & anonymity audit | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/latex_pdf_preflight.py` |
-| Checkpoint 4 exhaustive pre-submission audit (Python + `<= 5`-rule LLM batches + Ref check) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `check_manuscript.py` + `latex_pdf_preflight.py` + `paper-search` / `litscout` |
+| 3-layer mathematical proof verification (CAS/Z3 counterexamples + Lean 4 kernel + TeX SHA-256 binding) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `scripts/verify_proofs.py` |
+| Checkpoint 4 exhaustive pre-submission audit (Python + `<= 5`-rule LLM batches + Ref check) | [references/ai-paper-checking-protocol.md](references/ai-paper-checking-protocol.md) | `check_manuscript.py` + `verify_proofs.py` + `latex_pdf_preflight.py` + `paper-search` / `litscout` |
 
 ## Standard Workflows
 
@@ -85,6 +86,21 @@ uv run --no-project --with pymupdf --with pillow python -B \
 
 - **Mandatory search fallback (exit `2` or `3`):** If `fetch_venue_rules.py` cannot resolve page limits or anonymity (for example HTTP 403/404, JS-only site, or unpublished future Author Guide), do **not** guess stale numbers. Follow its `suggested_search_queries` via `search_web` or `jina` `read_url` (or check local official `.sty` / project notes) and pass the verified `--page-limit` and `--anonymous` flags to `latex_pdf_preflight.py` (and `--require-section` to `check_manuscript.py`).
 - **Read-only audit & Contact Sheet:** Use `--skip-compile --pdf build/main.pdf --log build/main.log` during read-only reviews, and add `--contact-sheet <out_dir>` only when visual page-grid inspection is needed (renders one numbered `_grid.png` plus selective 220-DPI error zooms).
+
+### Workflow 5: 3-Layer Mathematical Proof Verification (`verify_proofs.py`)
+Whenever a manuscript contains formal `\begin{theorem|proposition|lemma|corollary}` claims, bind and verify every claim across three layers (proof artifacts may live outside the submitted code repository under an external artifacts directory so empirical/benchmark code bundles stay clean):
+
+```bash
+# 1. Extract statement-SHA-256 stub from active TeX
+python3 -B <skill-dir>/scripts/verify_proofs.py main.tex --extract-stub proof_spec.json
+
+# 2. Run 3-layer verification (TeX SHA-256 parity + SymPy/Z3 counterexample script + Lean 4 kernel & axioms)
+python3 -B <skill-dir>/scripts/verify_proofs.py main.tex --proof-spec proof_spec.json
+```
+
+- **Layer 1 (CAS + SMT assumption-drop counterexamples):** Pair exact `SymPy` symbolic checks with `Z3` / `Hypothesis` counterexample synthesis when dropping key hypotheses (verifying premise tightness and math-to-code equivalence).
+- **Layer 2 (Lean 4 kernel + anti-cheat gate):** Require `set_option autoImplicit false` and `set_option relaxedAutoImplicit false`; ban `sorry`, `admit`, custom `axiom`, and `native_decide`; verify `#print axioms` uses only `propext`, `Classical.choice`, and `Quot.sound`; and include at least one non-vacuity `example` witness per claim so vacuous (`False -> P`) formalizations fail.
+- **Layer 3 (Statement SHA-256 & cold statement-equivalence audit):** `proof_spec.json` (`proof-spec-v1`) locks each active LaTeX claim's normalized statement SHA-256 (`PROOF.STATEMENT_DRIFT` on any edit); `research-theorist` / `research-critic` audits 1:1 semantic equivalence between the LaTeX prose statement and the Lean type signature.
 
 ## Handoff Contract: Figure & Table Plan (to `academic-figures`)
 

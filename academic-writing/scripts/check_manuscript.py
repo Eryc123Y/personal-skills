@@ -3453,6 +3453,12 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional code-exported JSON protocol spec ({required_patterns, forbidden_patterns}) to verify code-to-prose definition parity",
     )
+    ap.add_argument(
+        "--proof-spec",
+        type=pathlib.Path,
+        default=None,
+        help="Optional proof-spec-v1 JSON binding formal theorem/proposition/lemma/corollary statements to CAS/SMT and Lean 4 verifiers",
+    )
     ap.add_argument("--json", action="store_true", help="Emit JSON report")
     ap.add_argument("--fail-on-warn", action="store_true", help="Exit 1 on warnings as well as failures")
     args = ap.parse_args(argv)
@@ -3545,6 +3551,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         findings.extend(proto_findings)
 
+    proof_spec_claims_verified: int | None = None
+    proof_spec_claims_found: int | None = None
+    if args.proof_spec is not None:
+        if not args.proof_spec.is_file():
+            sys.exit(f"Proof spec JSON not found: {args.proof_spec}")
+        import verify_proofs as _vp
+        p_findings, p_meta = _vp.verify_manuscript_proofs(args.manuscript, args.proof_spec)
+        for pf in p_findings:
+            findings.append(Finding(pf.level, pf.rule, pf.file, pf.line, pf.snippet, pf.message))
+        proof_spec_claims_found = int(p_meta.get("formal_claims_found", 0))
+        proof_spec_claims_verified = int(p_meta.get("claims_verified", 0))
+
     ledger: dict[str, Any] | None = None
     if args.fact_ledger is not None:
         ledger = extract_fact_ledger(tex_files)
@@ -3573,6 +3591,9 @@ def main(argv: list[str] | None = None) -> int:
         report["protocol_spec_assertions"] = protocol_spec_assertions
         report["protocol_spec_prose_assertions"] = protocol_spec_prose
         report["protocol_spec_code_assertions"] = protocol_spec_code
+    if proof_spec_claims_found is not None:
+        report["proof_spec_claims_found"] = proof_spec_claims_found
+        report["proof_spec_claims_verified"] = proof_spec_claims_verified
     if ledger is not None:
         report["fact_ledger_summary"] = {
             "path": str(args.fact_ledger),
