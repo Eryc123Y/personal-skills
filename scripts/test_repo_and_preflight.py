@@ -2147,6 +2147,178 @@ class RepoHygieneAndTypstPreflightTest(unittest.TestCase):
             self.assertIn("PROOF.LEAN_DECL_MISSING", lbad_rules)
             self.assertIn("PROOF.LEAN_MISSING_WITNESS", lbad_rules)
 
+    def test_related_work_venue_archetype_matrix_and_checker(self) -> None:
+        spec_cfp = importlib.util.spec_from_file_location("fvr_rw", FETCH_CFP_SCRIPT)
+        assert spec_cfp and spec_cfp.loader
+        fvr = importlib.util.module_from_spec(spec_cfp)
+        spec_cfp.loader.exec_module(fvr)
+
+        # 1. Timeless convention matrix covers all target venues and aliases without claiming hard mandates.
+        for v in ("icml", "neurips", "iclr", "cvpr", "iccv", "eccv", "acmmm", "acm_mm", "acl", "emnlp", "naacl", "arr", "tpami", "ieee_tpami", "jmlr", "tmlr"):
+            conv = fvr.resolve_related_work_convention(venue=v, archetype="method")
+            self.assertFalse(conv["is_hard_mandate"], v)
+            self.assertFalse(conv["related_work_position_mandated"], v)
+            self.assertTrue(conv["venue_known"], v)
+            self.assertIn("after_intro", conv["accepted_positions"])
+            self.assertIn("before_conclusion", conv["accepted_positions"])
+            if v in ("acl", "emnlp", "naacl", "arr"):
+                self.assertEqual(conv["appendix_only_policy"], "desk_reject")
+            else:
+                self.assertEqual(conv["appendix_only_policy"], "discouraged")
+
+        self.assertEqual(fvr.normalize_venue("acm_mm"), "acmmm")
+        self.assertEqual(fvr.normalize_venue("ieee_tpami"), "tpami")
+        self.assertEqual(fvr.normalize_archetype("L5"), "mechanism")
+        self.assertEqual(fvr.normalize_archetype("Archetype_B"), "benchmark")
+        self.assertEqual(fvr.resolve_related_work_convention("cvpr", "method")["preferred_positions"], ["after_intro"])
+        self.assertEqual(fvr.resolve_related_work_convention("cvpr", "mechanism")["preferred_positions"], ["before_conclusion"])
+        self.assertEqual(fvr.resolve_related_work_convention("icml", "mechanism")["preferred_positions"], ["before_conclusion"])
+        self.assertEqual(fvr.resolve_related_work_convention("icml", "method")["preferred_positions"], ["after_intro", "before_conclusion"])
+        self.assertFalse(fvr.resolve_related_work_convention("unknown_conf_xyz", "theory")["venue_known"])
+
+        # Fallback fetch keeps `extracted` empty while still returning non-mandated convention metadata.
+        def mock_404(url: str, timeout: float):
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+        rep_tpami = fvr.fetch_venue_requirements(venue="ieee_tpami", archetype="method", fetcher=mock_404)
+        self.assertEqual(rep_tpami["status"], "fallback_required")
+        self.assertIsNone(rep_tpami["extracted"]["main_page_limit"])
+        self.assertEqual(rep_tpami["venue_conventions"]["venue"], "tpami")
+        self.assertEqual(rep_tpami["venue_conventions"]["preferred_positions"], ["after_intro"])
+        self.assertIn("--venue", rep_tpami["recommended_cli_flags"]["check_manuscript"])
+        self.assertIn("--archetype", rep_tpami["recommended_cli_flags"]["check_manuscript"])
+
+        # Invalid --archetype rejected loudly.
+        p_bad_arch = subprocess.run(
+            [sys.executable, "-B", str(FETCH_CFP_SCRIPT), "--venue", "icml", "--archetype", "bogus_kind"],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertNotEqual(p_bad_arch.returncode, 0)
+
+        # 2. End-to-end check_manuscript.py S.8 placement checks (zero false-positive WARN/FAIL on valid slots).
+        with tempfile.TemporaryDirectory() as td:
+            tdir = pathlib.Path(td)
+            sec_dir = tdir / "sec"
+            sec_dir.mkdir()
+            bib = tdir / "refs.bib"
+            bib.write_text("@inproceedings{smith2025,\n  title={Example Work},\n  booktitle={CVPR},\n  year={2025}\n}\n", encoding="utf-8")
+
+            # Mixed inline + \input reading order: Intro (inline) -> Related Work (\input) -> Method (inline) -> Exp -> Concl -> Appendix Extended RW
+            (sec_dir / "rw.tex").write_text("\\section{Related Work}\nPrior work \\citep{smith2025}.\n", encoding="utf-8")
+            tex_early = tdir / "early.tex"
+            tex_early.write_text(
+                "\\section{Introduction}\nMotivation.\n"
+                "\\input{sec/rw}\n"
+                "\\section{Method}\nCore formulation.\n"
+                "\\section{Experiments}\nResults.\n"
+                "\\section{Conclusion}\nSummary.\n"
+                "\\appendix\n\\section{Extended Related Work}\nExtra details.\n",
+                encoding="utf-8",
+            )
+            p_cvpr_early = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_early), "--bib", str(bib), "--venue", "cvpr", "--archetype", "method", "--fail-on-warn", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_cvpr_early.returncode, 0, p_cvpr_early.stdout + p_cvpr_early.stderr)
+            r_ce = json.loads(p_cvpr_early.stdout)
+            self.assertEqual(r_ce["related_work_placement"]["detected_position"], "after_intro")
+            self.assertEqual(r_ce["summary"]["FAIL"], 0)
+            self.assertEqual(r_ce["summary"]["WARN"], 0)
+
+            # Pre-Conclusion placement passes with 0 FAIL and 0 WARN for BOTH ICML mechanism AND CVPR method!
+            tex_late = tdir / "late.tex"
+            tex_late.write_text(
+                "\\section{Introduction}\nMotivation.\n"
+                "\\section{Method Overview}\nCore idea.\n"
+                "\\section{Experiments}\nResults.\n"
+                "\\section{Related Work}\nPrior work \\citep{smith2025}.\n"
+                "\\section{Limitations}\nBounds.\n"
+                "\\section{Conclusion and Discussion}\nTakeaways.\n",
+                encoding="utf-8",
+            )
+            for venue_arg, arch_arg in (("icml", "mechanism"), ("cvpr", "method"), (None, None)):
+                cmd = [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_late), "--bib", str(bib), "--fail-on-warn", "--json"]
+                if venue_arg:
+                    cmd.extend(["--venue", venue_arg, "--archetype", arch_arg])
+                pr = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+                self.assertEqual(pr.returncode, 0, pr.stdout + pr.stderr)
+                rr = json.loads(pr.stdout)
+                self.assertEqual(rr["related_work_placement"]["detected_position"], "before_conclusion")
+                self.assertEqual(rr["summary"]["FAIL"], 0)
+                self.assertEqual(rr["summary"]["WARN"], 0)
+
+            # Method Overview before Related Work followed by Experiments must classify as middle (not after_intro).
+            tex_mid = tdir / "mid.tex"
+            tex_mid.write_text(
+                "\\section{Introduction}\nMotivation.\n"
+                "\\section{Method Overview}\nCore idea.\n"
+                "\\section{Related Work}\nPrior work \\citep{smith2025}.\n"
+                "\\section{Experiments}\nResults.\n"
+                "\\section{Conclusion}\nDone.\n",
+                encoding="utf-8",
+            )
+            p_mid = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_mid), "--bib", str(bib), "--venue", "icml", "--fail-on-warn", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_mid.returncode, 0, p_mid.stdout + p_mid.stderr)
+            self.assertEqual(json.loads(p_mid.stdout)["related_work_placement"]["detected_position"], "middle")
+
+            # Appendix-only Related Work: FAIL on ACL/EMNLP/ARR, WARN on ICML.
+            tex_app = tdir / "app_only.tex"
+            tex_app.write_text(
+                "\\section{Introduction}\nMotivation.\n"
+                "\\section{Method}\nCore idea.\n"
+                "\\section{Conclusion}\nDone.\n"
+                "\\appendix\n\\section{Related Work}\nPrior work \\citep{smith2025}.\n",
+                encoding="utf-8",
+            )
+            p_acl_app = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_app), "--bib", str(bib), "--venue", "emnlp", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_acl_app.returncode, 1)
+            r_acl = json.loads(p_acl_app.stdout)
+            self.assertEqual(r_acl["related_work_placement"]["detected_position"], "appendix_only")
+            self.assertTrue(any(f["level"] == "FAIL" and f["rule"] == "S.8.APPENDIX_ONLY" for f in r_acl["findings"]))
+
+            p_icml_app = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(tex_app), "--bib", str(bib), "--venue", "icml", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_icml_app.returncode, 0)
+            r_icml_app = json.loads(p_icml_app.stdout)
+            self.assertTrue(any(f["level"] == "WARN" and f["rule"] == "S.8.APPENDIX_ONLY" for f in r_icml_app["findings"]))
+
+            # Markdown manuscript reading order + --rules-json venue handoff + --venue override.
+            md_doc = tdir / "paper.md"
+            md_doc.write_text(
+                "# Title\n\n## Introduction\nText.\n\n## Related Work\nText.\n\n## Method\nText.\n\n## Conclusion\nText.\n",
+                encoding="utf-8",
+            )
+            rules_json = tdir / "rules.json"
+            rules_json.write_text(json.dumps(rep_tpami), encoding="utf-8")
+            p_md = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(md_doc), "--rules-json", str(rules_json), "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_md.returncode, 0, p_md.stdout + p_md.stderr)
+            r_md = json.loads(p_md.stdout)
+            self.assertEqual(r_md["related_work_placement"]["detected_position"], "after_intro")
+            self.assertEqual(r_md["related_work_placement"]["venue"], "tpami")
+            self.assertEqual(r_md["summary"]["FAIL"], 0)
+            self.assertIn("CFP.FALLBACK", {f["rule"] for f in r_md["findings"]})
+
+            p_ovr = subprocess.run(
+                [sys.executable, "-B", str(CHECK_MANUSCRIPT_SCRIPT), str(md_doc), "--rules-json", str(rules_json), "--venue", "icml", "--archetype", "mechanism", "--json"],
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(p_ovr.returncode, 0)
+            r_ovr = json.loads(p_ovr.stdout)
+            self.assertEqual(r_ovr["related_work_placement"]["venue"], "icml")
+            self.assertEqual(r_ovr["related_work_placement"]["archetype"], "mechanism")
+            self.assertEqual(r_ovr["related_work_placement"]["preferred_positions"], ["before_conclusion"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1085,12 +1085,27 @@ def check_bib_files(bib_paths: list[pathlib.Path], cited_keys: set[str]) -> list
     return findings
 
 
-def _load_rules_json(path: pathlib.Path) -> tuple[bool, list[str], Finding | None]:
+def _load_venue_conventions_module() -> Any:
+    import importlib.util
+
+    fvr_path = pathlib.Path(__file__).resolve().parent / "fetch_venue_rules.py"
+    spec = importlib.util.spec_from_file_location("_aw_fetch_venue_rules", fvr_path)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Could not load sibling module: {fvr_path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _load_rules_json(path: pathlib.Path) -> tuple[bool, list[str], str | None, dict[str, Any] | None, Finding | None]:
     """Load live-fetched CFP rules bundle emitted by fetch_venue_rules.py."""
     data = json.loads(path.read_text(encoding="utf-8"))
     ext = data.get("extracted", {})
     anon = bool(ext.get("double_blind") is True)
     req_secs = [s["pattern"] for s in ext.get("required_sections", []) if s.get("pattern")]
+    venue_raw = data.get("venue")
+    venue_str = str(venue_raw).strip().lower() if isinstance(venue_raw, str) and venue_raw.strip() else None
+    conventions = data.get("venue_conventions") if isinstance(data.get("venue_conventions"), dict) else None
     warn: Finding | None = None
     if data.get("agent_fallback_required"):
         missing = ", ".join(data.get("missing_fields", [])) or "unknown"
@@ -1103,7 +1118,252 @@ def _load_rules_json(path: pathlib.Path) -> tuple[bool, list[str], Finding | Non
             str(data.get("status", "fallback_required")),
             f"Rules bundle needs live agent search fallback (missing: {missing}). Search: {queries}",
         )
-    return anon, req_secs, warn
+    return anon, req_secs, venue_str, conventions, warn
+
+
+RELATED_WORK_HEADING_RE = re.compile(
+    r"\b(?:related\s+works?|prior\s+works?|previous\s+works?|literature\s+review|background\s+and\s+related\s+works?)\b",
+    re.IGNORECASE,
+)
+INTRO_HEADING_RE = re.compile(r"^(?:\d+\.?\s*)?(?:introduction|paper\s+overview)\b", re.IGNORECASE)
+PRELIM_HEADING_RE = re.compile(
+    r"\b(?:preliminaries|background|notation|problem\s+formulation|problem\s+setup|problem\s+definition)\b",
+    re.IGNORECASE,
+)
+END_MATTER_HEADING_RE = re.compile(
+    r"\b(?:conclusions?|concluding\s+remarks|limitations?|discussion|broader\s+impact|impact\s+statement|"
+    r"ethics\s+statement|ethical\s+considerations|reproducibility\s+statement|acknowledg(?:e)?ments?|"
+    r"references|bibliography|future\s+work)\b",
+    re.IGNORECASE,
+)
+TEX_APPENDIX_CMD_RE = re.compile(r"\\appendix\b")
+TEX_SECTION_CMD_RE = re.compile(r"\\section\*?\{([^}]+)\}")
+MD_APPENDIX_HEADING_RE = re.compile(r"^(?:appendix|appendices|supplementary(?:\s+material)?)\b", re.IGNORECASE)
+
+
+def _iter_document_sections_in_order(main_path: pathlib.Path) -> list[tuple[str, str, int, bool]]:
+    """Collect top-level (title, filename, lineno, in_appendix) in true reading order (following \\input in-place)."""
+    main_dir = main_path.resolve().parent
+    sections: list[tuple[str, str, int, bool]] = []
+    state = {"in_appendix": False}
+    visiting: set[pathlib.Path] = set()
+
+    def walk(path: pathlib.Path) -> None:
+        resolved = path.resolve()
+        if resolved in visiting or not resolved.is_file():
+            return
+        visiting.add(resolved)
+        try:
+            is_tex = resolved.suffix.lower() == ".tex"
+            raw_lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()
+            if is_tex:
+                cleaned_lines = _strip_inactive_tex_blocks([strip_tex_comment(ln) for ln in raw_lines])
+                in_verbatim_env = ""
+                for lineno, line in enumerate(cleaned_lines, start=1):
+                    if in_verbatim_env:
+                        end_m = re.search(r"\\end\{" + re.escape(in_verbatim_env) + r"\}", line)
+                        if not end_m:
+                            continue
+                        in_verbatim_env = ""
+                        line = line[end_m.end() :]
+                    # Skip inline verbatim/lstlisting/minted blocks before matching headings/inputs.
+                    bm = re.search(r"\\begin\{(verbatim|lstlisting|minted)\}", line)
+                    if bm:
+                        em = re.search(r"\\end\{" + re.escape(bm.group(1)) + r"\}", line[bm.end() :])
+                        if em:
+                            line = line[: bm.start()] + line[bm.end() + em.end() :]
+                        else:
+                            in_verbatim_env = bm.group(1)
+                            line = line[: bm.start()]
+                    if not line.strip():
+                        continue
+                    # Process events (\appendix, \section, \input) left-to-right within the line.
+                    events: list[tuple[int, str, str]] = []
+                    for am in TEX_APPENDIX_CMD_RE.finditer(line):
+                        events.append((am.start(), "appendix", ""))
+                    for sm in TEX_SECTION_CMD_RE.finditer(line):
+                        events.append((sm.start(), "section", sm.group(1).strip()))
+                    for im in INPUT_RE.finditer(line):
+                        tgt = (im.group(1) or im.group(2) or "").strip()
+                        if tgt and "\\" not in tgt and "#" not in tgt:
+                            events.append((im.start(), "input", tgt))
+                    events.sort(key=lambda item: item[0])
+                    for _, kind, payload in events:
+                        if kind == "appendix":
+                            state["in_appendix"] = True
+                        elif kind == "section":
+                            if re.match(r"^(?:appendix|appendices|supplementary(?:\s+material)?)\b", payload, re.IGNORECASE):
+                                state["in_appendix"] = True
+                            sections.append((payload, resolved.name, lineno, state["in_appendix"]))
+                        elif kind == "input":
+                            for base in (resolved.parent, main_dir):
+                                cand = base / payload
+                                if not cand.is_file() and cand.suffix == "":
+                                    cand = cand.with_suffix(".tex")
+                                if cand.is_file():
+                                    walk(cand)
+                                    break
+            else:
+                in_fence = False
+                md_levels: list[tuple[int, str, int]] = []
+                for lineno, raw_line in enumerate(raw_lines, start=1):
+                    st = raw_line.strip()
+                    if st.startswith(("```", "~~~")):
+                        in_fence = not in_fence
+                        continue
+                    if in_fence:
+                        continue
+                    mh = re.match(r"^(#{1,3})\s+(.+?)\s*$", st)
+                    if mh:
+                        md_levels.append((len(mh.group(1)), mh.group(2).strip(), lineno))
+                # Use ## when present (typical Markdown paper with # Title), else #.
+                target_lvl = 2 if any(lvl == 2 for lvl, _, _ in md_levels) else 1
+                for lvl, title, lineno in md_levels:
+                    if lvl != target_lvl:
+                        continue
+                    if MD_APPENDIX_HEADING_RE.match(title):
+                        state["in_appendix"] = True
+                    sections.append((title, resolved.name, lineno, state["in_appendix"]))
+        finally:
+            visiting.remove(resolved)
+
+    walk(main_path)
+    return sections
+
+
+def check_related_work_placement(
+    main_path: pathlib.Path,
+    *,
+    venue: str | None = None,
+    archetype: str | None = None,
+    rules_conventions: dict[str, Any] | None = None,
+) -> tuple[list[Finding], dict[str, Any]]:
+    """Audit Related Work placement dynamically against venue x archetype conventions without false-positive WARNs."""
+    fvr = _load_venue_conventions_module()
+    if venue or archetype or not rules_conventions:
+        conv = fvr.resolve_related_work_convention(venue=venue, archetype=archetype)
+    else:
+        conv = dict(rules_conventions)
+
+    all_secs = _iter_document_sections_in_order(main_path)
+    main_secs = [s for s in all_secs if not s[3]]
+    app_secs = [s for s in all_secs if s[3]]
+
+    # Ignore References / Bibliography when locating main-body end anchors.
+    body_secs = [s for s in main_secs if not re.match(r"^(?:references|bibliography)\b", s[0], re.IGNORECASE)]
+    rw_main_idxs = [i for i, s in enumerate(body_secs) if RELATED_WORK_HEADING_RE.search(s[0])]
+    rw_app = [s for s in app_secs if RELATED_WORK_HEADING_RE.search(s[0])]
+
+    detected_position = "integrated_or_absent"
+    rw_heading: str | None = None
+    rw_file = main_path.name
+    rw_line = 1
+
+    if rw_main_idxs:
+        idx = rw_main_idxs[0]
+        rw_heading, rw_file, rw_line, _ = body_secs[idx]
+        preceding = body_secs[:idx]
+        following = body_secs[idx + 1 :]
+        all_prev_intro_or_prelim = all(
+            INTRO_HEADING_RE.search(t) or PRELIM_HEADING_RE.search(t) for t, _, _, _ in preceding
+        )
+        all_next_end_matter = bool(following) and all(
+            END_MATTER_HEADING_RE.search(t) for t, _, _, _ in following
+        )
+        if idx == 0 or (len(preceding) <= 2 and all_prev_intro_or_prelim):
+            detected_position = "after_intro"
+        elif not following or all_next_end_matter:
+            detected_position = "before_conclusion"
+        else:
+            detected_position = "middle"
+    elif rw_app:
+        rw_heading, rw_file, rw_line, _ = rw_app[0]
+        detected_position = "appendix_only"
+
+    findings: list[Finding] = []
+    preferred = list(conv.get("preferred_positions", ["after_intro", "before_conclusion"]))
+    accepted = list(conv.get("accepted_positions", ["after_intro", "before_conclusion"]))
+    appendix_policy = str(conv.get("appendix_only_policy", "discouraged"))
+    venue_label = (conv.get("venue") or "unspecified").upper()
+    arch_label = conv.get("archetype") or "unspecified"
+
+    if detected_position == "appendix_only":
+        level = "FAIL" if appendix_policy == "desk_reject" else "WARN"
+        msg = (
+            f"Related Work ('{rw_heading}') appears only in the appendix, which violates {venue_label} (ARR) desk-rejection policy."
+            if appendix_policy == "desk_reject"
+            else f"Related Work ('{rw_heading}') appears only in the appendix; keep core prior-art positioning in the main body."
+        )
+        findings.append(Finding(level, "S.8.APPENDIX_ONLY", rw_file, rw_line, rw_heading or "Related Work", msg))
+    elif venue or archetype or rules_conventions:
+        if detected_position in accepted:
+            if detected_position in preferred:
+                findings.append(
+                    Finding(
+                        "INFO",
+                        "S.8",
+                        rw_file,
+                        rw_line,
+                        rw_heading or "Related Work",
+                        f"Related Work placement '{detected_position}' aligns with {venue_label} x {arch_label} convention (no hard mandate).",
+                    )
+                )
+            else:
+                pref_txt = " or ".join(preferred)
+                findings.append(
+                    Finding(
+                        "INFO",
+                        "S.8",
+                        rw_file,
+                        rw_line,
+                        rw_heading or "Related Work",
+                        (
+                            f"Related Work placement '{detected_position}' is accepted by {venue_label} (no hard mandate). "
+                            f"For {arch_label} papers here, '{pref_txt}' is more common; keep current slot if reader prerequisite dependency supports it. "
+                            f"({conv.get('rationale', '')})"
+                        ),
+                    )
+                )
+        elif detected_position == "middle":
+            findings.append(
+                Finding(
+                    "INFO",
+                    "S.8",
+                    rw_file,
+                    rw_line,
+                    rw_heading or "Related Work",
+                    f"Related Work ('{rw_heading}') sits between core body sections; reviewers typically expect Section 2 (after_intro) or before Conclusion (before_conclusion).",
+                )
+            )
+        else:
+            findings.append(
+                Finding(
+                    "INFO",
+                    "S.8",
+                    rw_file,
+                    rw_line,
+                    "Introduction",
+                    (
+                        f"No standalone main-body Related Work section detected for {venue_label} x {arch_label}; "
+                        "confirm prior-art positioning is clearly integrated in Introduction or Background (permitted when substantive)."
+                    ),
+                )
+            )
+
+    summary = {
+        "detected_position": detected_position,
+        "heading": rw_heading,
+        "file": rw_file,
+        "line": rw_line if rw_heading else None,
+        "venue": conv.get("venue"),
+        "archetype": conv.get("archetype"),
+        "is_hard_mandate": False,
+        "preferred_positions": preferred,
+        "accepted_positions": accepted,
+        "appendix_only_policy": appendix_policy,
+        "main_body_sections": [s[0] for s in body_secs],
+    }
+    return findings, summary
 
 
 HOST_PATH_BYTES_RE = re.compile(
@@ -3435,6 +3695,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional JSON rules bundle emitted by fetch_venue_rules.py",
     )
     ap.add_argument(
+        "--venue",
+        default=None,
+        help="Optional target venue for Related Work placement convention check (overrides --rules-json venue)",
+    )
+    ap.add_argument(
+        "--archetype",
+        default=None,
+        help="Optional paper archetype for Related Work placement convention check (method, theory, mechanism, benchmark, falsification)",
+    )
+    ap.add_argument(
         "--fact-ledger",
         type=pathlib.Path,
         default=None,
@@ -3469,11 +3739,13 @@ def main(argv: list[str] | None = None) -> int:
     anonymous = args.anonymous
     require_sections = list(args.require_section)
     preamble_findings: list[Finding] = []
+    rules_venue: str | None = None
+    rules_conventions: dict[str, Any] | None = None
 
     if args.rules_json is not None:
         if not args.rules_json.is_file():
             sys.exit(f"Rules JSON not found: {args.rules_json}")
-        r_anon, r_secs, r_warn = _load_rules_json(args.rules_json)
+        r_anon, r_secs, rules_venue, rules_conventions, r_warn = _load_rules_json(args.rules_json)
         if r_anon and not args.no_anonymous:
             anonymous = True
         for pat in r_secs:
@@ -3483,6 +3755,15 @@ def main(argv: list[str] | None = None) -> int:
             preamble_findings.append(r_warn)
     if args.no_anonymous:
         anonymous = False
+    if args.archetype is not None:
+        fvr_mod = _load_venue_conventions_module()
+        if fvr_mod.normalize_archetype(args.archetype) is None:
+            valid = ", ".join(sorted(fvr_mod.ARCHETYPE_CHOICES))
+            ap.error(
+                f"Unknown --archetype '{args.archetype}'. Choose one of: {valid} "
+                "(or aliases L1-L8, A-D, system, diagnostic, dataset)."
+            )
+    effective_venue = args.venue or rules_venue
 
     unresolved_includes: list[tuple[str, str]] = []
     tex_files = expand_tex_files(args.manuscript, unresolved_out=unresolved_includes)
@@ -3491,6 +3772,13 @@ def main(argv: list[str] | None = None) -> int:
         anonymous=anonymous,
         require_sections=require_sections,
     )
+    rw_findings, rw_summary = check_related_work_placement(
+        args.manuscript,
+        venue=effective_venue,
+        archetype=args.archetype,
+        rules_conventions=None if (args.venue or args.archetype) else rules_conventions,
+    )
+    findings.extend(rw_findings)
     for src_f, missing_inc in unresolved_includes:
         preamble_findings.append(
             Finding(
@@ -3579,7 +3867,10 @@ def main(argv: list[str] | None = None) -> int:
             "anonymous": anonymous,
             "require_sections": require_sections,
             "rules_json": str(args.rules_json) if args.rules_json else None,
+            "venue": rw_summary.get("venue"),
+            "archetype": rw_summary.get("archetype"),
         },
+        "related_work_placement": rw_summary,
         "summary": {
             "FAIL": counts["FAIL"],
             "WARN": counts["WARN"],

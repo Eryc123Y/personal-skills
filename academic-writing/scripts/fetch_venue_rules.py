@@ -74,7 +74,412 @@ VENUE_URL_TEMPLATES: dict[str, list[str]] = {
     "acl": [
         "https://aclrollingreview.org/cfp",
     ],
+    "emnlp": [
+        "https://aclrollingreview.org/cfp",
+    ],
+    "naacl": [
+        "https://aclrollingreview.org/cfp",
+    ],
+    "arr": [
+        "https://aclrollingreview.org/cfp",
+    ],
 }
+
+# Timeless structural conventions for Related Work placement (explicitly non-mandated;
+# kept strictly separate from live-fetched yearly hard rules in `extracted`).
+ARCHETYPE_CHOICES: tuple[str, ...] = ("method", "theory", "mechanism", "benchmark", "falsification")
+
+ARCHETYPE_ALIASES: dict[str, str] = {
+    "method": "method",
+    "system": "method",
+    "technique": "method",
+    "application": "method",
+    "l1": "method",
+    "l2": "method",
+    "l8": "method",
+    "theory": "theory",
+    "proof": "theory",
+    "archetype_c": "theory",
+    "c": "theory",
+    "l6": "theory",
+    "mechanism": "mechanism",
+    "diagnostic": "mechanism",
+    "analysis": "mechanism",
+    "scaling": "mechanism",
+    "archetype_a": "mechanism",
+    "a": "mechanism",
+    "l3": "mechanism",
+    "l5": "mechanism",
+    "benchmark": "benchmark",
+    "dataset": "benchmark",
+    "resource": "benchmark",
+    "ruler": "benchmark",
+    "archetype_b": "benchmark",
+    "b": "benchmark",
+    "l7": "benchmark",
+    "falsification": "falsification",
+    "re-examination": "falsification",
+    "reexamination": "falsification",
+    "negative": "falsification",
+    "archetype_d": "falsification",
+    "d": "falsification",
+    "l4": "falsification",
+}
+
+VENUE_ALIASES: dict[str, str] = {
+    "icml": "icml",
+    "neurips": "neurips",
+    "nips": "neurips",
+    "iclr": "iclr",
+    "cvpr": "cvpr",
+    "iccv": "iccv",
+    "eccv": "eccv",
+    "acmmm": "acmmm",
+    "acm_mm": "acmmm",
+    "acm-mm": "acmmm",
+    "acl": "acl",
+    "emnlp": "emnlp",
+    "naacl": "naacl",
+    "arr": "arr",
+    "aaai": "aaai",
+    "tpami": "tpami",
+    "ieee_tpami": "tpami",
+    "ieee-tpami": "tpami",
+    "jmlr": "jmlr",
+    "tmlr": "tmlr",
+}
+
+_ML_FLEXIBLE_ARCHETYPES: dict[str, dict[str, Any]] = {
+    "method": {
+        "preferred_positions": ["after_intro", "before_conclusion"],
+        "rationale": "Place at Section 2 when directly contrasting a known objective/pipeline (e.g., DPO), or before Conclusion when Intro-to-Method flow is self-contained.",
+    },
+    "theory": {
+        "preferred_positions": ["before_conclusion", "after_intro"],
+        "rationale": "Place before Conclusion if definitions sit in Preliminaries; move to Section 2 only if prior bounds must be framed before stating the theorem delta.",
+    },
+    "mechanism": {
+        "preferred_positions": ["before_conclusion"],
+        "rationale": "Keep motivation flowing into the phenomenon, controlled probes, and minimal repair, contrasting prior work once findings are established (e.g., Superposition Scaling).",
+    },
+    "benchmark": {
+        "preferred_positions": ["after_intro", "before_conclusion"],
+        "rationale": "Keep a compact benchmark comparison table (Table 1) in Section 1 or 2; place prose Related Work early for gap taxonomy (e.g., LAION-5B) or after Experiments when findings lead.",
+    },
+    "falsification": {
+        "preferred_positions": ["before_conclusion"],
+        "rationale": "Let the deconfounded audit and falsification evidence land first, then contextualize prior assumptions in Related Work before Conclusion.",
+    },
+}
+
+_CV_ARCHETYPES: dict[str, dict[str, Any]] = {
+    "method": {
+        "preferred_positions": ["after_intro"],
+        "rationale": "Strong CV convention favors Section 2 (e.g., Mip-Splatting, DreamBooth); before Conclusion remains valid for self-contained roadmap papers (e.g., ConvNeXt).",
+    },
+    "theory": {
+        "preferred_positions": ["before_conclusion", "after_intro"],
+        "rationale": "Both positions are accepted; use Section 2 only when readers need prior geometry/formulation taxonomy before reading main theorems.",
+    },
+    "mechanism": {
+        "preferred_positions": ["before_conclusion"],
+        "rationale": "Use compact Background/Preliminaries in Section 2 if needed and defer full Related Work until after Experiments/Analysis (e.g., DyT).",
+    },
+    "benchmark": {
+        "preferred_positions": ["after_intro", "before_conclusion"],
+        "rationale": "Keep a compact Table 1 comparison matrix early; place prose Related Work early when taxonomy drives design or late when findings lead.",
+    },
+    "falsification": {
+        "preferred_positions": ["before_conclusion"],
+        "rationale": "Present the controlled audit and visual/quantitative failure contrast first, followed by Related Work before Conclusion.",
+    },
+}
+
+_EARLY_CONVENTION_ARCHETYPES: dict[str, dict[str, Any]] = {
+    "method": {
+        "preferred_positions": ["after_intro"],
+        "rationale": "Reviewers in this venue typically expect literature positioning early (Section 2) before diving into method details.",
+    },
+    "theory": {
+        "preferred_positions": ["after_intro", "before_conclusion"],
+        "rationale": "Section 2 is standard; late placement is acceptable if notation and Preliminaries come first.",
+    },
+    "mechanism": {
+        "preferred_positions": ["before_conclusion", "after_intro"],
+        "rationale": "Late placement preserves empirical-discovery flow; Section 2 remains common when aligning with established prior taxonomies.",
+    },
+    "benchmark": {
+        "preferred_positions": ["after_intro"],
+        "rationale": "Place taxonomy and benchmark comparison table (Table 1) early to establish the evaluation gap before construction details.",
+    },
+    "falsification": {
+        "preferred_positions": ["before_conclusion", "after_intro"],
+        "rationale": "Late placement lets the falsification result speak first; Section 2 works well when readers need prior-belief context up front.",
+    },
+}
+
+VENUE_CONVENTIONS: dict[str, dict[str, Any]] = {
+    "icml": {
+        "venue_family": "ML conference",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "No official template rule mandates Related Work section numbering; both Section 2 and pre-Conclusion are common.",
+            "Keep required end-matter (e.g., Impact Statement) separate and verify yearly rules live via `extracted`.",
+        ],
+    },
+    "neurips": {
+        "venue_family": "ML conference",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "No official mandate on Related Work placement; end-matter order (References, Appendices, Paper Checklist) is strictly enforced.",
+            "Verified award exemplars span both slots: LAION-5B (Section 2), DPO (Section 2), and Superposition Scaling (Section 4 before Conclusion).",
+        ],
+    },
+    "iclr": {
+        "venue_family": "ML conference",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "No official mandate on Related Work placement; optional Ethics/Reproducibility statements sit at end of main text before References.",
+        ],
+    },
+    "cvpr": {
+        "venue_family": "CV conference (CVF)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "after_intro",
+        "archetype_guidance": _CV_ARCHETYPES,
+        "notes": [
+            "Official cvpr-org/author-kit imposes no section-order rule (only placeholder `2_formatting`).",
+            "Section 2 is the prevalent CV norm (e.g., Mip-Splatting, DreamBooth), while pre-Conclusion is well established for empirical-roadmap and mechanism papers (e.g., ConvNeXt, DyT).",
+        ],
+    },
+    "iccv": {
+        "venue_family": "CV conference (CVF)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "after_intro",
+        "archetype_guidance": _CV_ARCHETYPES,
+        "notes": [
+            "Shares CVF two-column author-kit norms with CVPR: no hard section-order mandate; Section 2 common default, pre-Conclusion valid for mechanism/roadmap work.",
+        ],
+    },
+    "eccv": {
+        "venue_family": "CV conference (LNCS)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "after_intro",
+        "archetype_guidance": _CV_ARCHETYPES,
+        "notes": [
+            "LNCS single-column template imposes no hard Related Work position rule; follows CV community conventions.",
+        ],
+    },
+    "acmmm": {
+        "venue_family": "Multimedia conference (ACM)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "`acmart.cls` imposes no section-order mandate. Section 2 is conventional; pre-Conclusion is acceptable when technical preliminaries are self-contained.",
+            "In double-blind tracks, cite authors' own prior work strictly in the third person.",
+        ],
+    },
+    "acl": {
+        "venue_family": "NLP conference (ARR)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "desk_reject",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "ARR CFP explicitly states a standalone Related Work heading is optional, provided prior-work positioning stays in the main body.",
+            "HARD RULE: Placing Related Work exclusively in the appendix is a desk-rejection offense under ARR policy.",
+            "Concurrent overlapping-author submissions must cite each other and discuss differences in Related Work; mandatory Limitations sits after Conclusion before References.",
+        ],
+    },
+    "emnlp": {
+        "venue_family": "NLP conference (ARR)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "desk_reject",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "Follows ARR policy: no fixed body section order, standalone heading optional, appendix-only Related Work is a desk-rejection offense, and mandatory Limitations sits after Conclusion.",
+        ],
+    },
+    "naacl": {
+        "venue_family": "NLP conference (ARR)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "desk_reject",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "Follows ARR policy: no fixed body section order, standalone heading optional, appendix-only Related Work is a desk-rejection offense, and mandatory Limitations sits after Conclusion.",
+        ],
+    },
+    "arr": {
+        "venue_family": "NLP rolling review (ARR)",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "desk_reject",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "Follows ARR policy: no fixed body section order, standalone heading optional, appendix-only Related Work is a desk-rejection offense, and mandatory Limitations sits after Conclusion.",
+        ],
+    },
+    "aaai": {
+        "venue_family": "AI conference",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "No hard section-order mandate; choose Section 2 or pre-Conclusion based on archetype and reader prerequisite dependency.",
+        ],
+    },
+    "tpami": {
+        "venue_family": "IEEE Computer Society journal",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "after_intro",
+        "archetype_guidance": _EARLY_CONVENTION_ARCHETYPES,
+        "notes": [
+            "`IEEEtran.cls` (`compsoc`) imposes no hard section-order rule; Section 2 (or Section 3 after Preliminaries) with thematic subsections and explicit technical delta is the dominant TPAMI convention.",
+            "References and Related Work count strictly within the final page budget (verify current journal limits live).",
+            "Conference-to-journal extensions must explicitly explain incremental delta over prior conference versions.",
+        ],
+    },
+    "jmlr": {
+        "venue_family": "ML journal",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "`jmlr.sty` imposes no section-order mandate; reviewers explicitly audit thorough attribution and comparison against related work.",
+        ],
+    },
+    "tmlr": {
+        "venue_family": "ML journal",
+        "related_work_position_mandated": False,
+        "standalone_section_required": False,
+        "accepted_positions": ["after_intro", "before_conclusion"],
+        "appendix_only_policy": "discouraged",
+        "default_position": "either",
+        "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+        "notes": [
+            "`tmlr.sty` imposes no section-order mandate; both Section 2 and pre-Conclusion (often integrated with Discussion) are accepted.",
+        ],
+    },
+}
+
+_GENERIC_CONVENTION: dict[str, Any] = {
+    "venue_family": "general ML/CV/CS venue",
+    "related_work_position_mandated": False,
+    "standalone_section_required": False,
+    "accepted_positions": ["after_intro", "before_conclusion"],
+    "appendix_only_policy": "discouraged",
+    "default_position": "either",
+    "archetype_guidance": _ML_FLEXIBLE_ARCHETYPES,
+    "notes": [
+        "Venue not in timeless convention catalog; verify official author guidelines live and choose placement by archetype and reader prerequisite dependency.",
+    ],
+}
+
+PREREQUISITE_TIE_BREAKER = (
+    "If reviewers cannot parse the core formulation, taxonomy, or theorem delta without prior-art "
+    "terminology first, place Related Work at Section 2 (or add a concise Preliminaries section and "
+    "defer Related Work). Otherwise prefer before Conclusion to keep Intro-to-Method/Findings flow clean."
+)
+
+
+def normalize_venue(venue: str | None) -> str | None:
+    if not venue:
+        return None
+    raw = venue.strip().lower()
+    return VENUE_ALIASES.get(raw, raw)
+
+
+def normalize_archetype(archetype: str | None) -> str | None:
+    if not archetype:
+        return None
+    raw = archetype.strip().lower()
+    return ARCHETYPE_ALIASES.get(raw)
+
+
+def resolve_related_work_convention(
+    venue: str | None = None,
+    archetype: str | None = None,
+) -> dict[str, Any]:
+    """Return non-mandated structural convention metadata for (venue, archetype)."""
+    v_norm = normalize_venue(venue)
+    a_norm = normalize_archetype(archetype)
+    base = VENUE_CONVENTIONS.get(v_norm or "", _GENERIC_CONVENTION)
+    guidance_map: dict[str, dict[str, Any]] = base["archetype_guidance"]
+    if a_norm and a_norm in guidance_map:
+        rec = guidance_map[a_norm]
+        preferred = list(rec["preferred_positions"])
+        rationale = str(rec["rationale"])
+    else:
+        default_pos = str(base["default_position"])
+        preferred = ["after_intro", "before_conclusion"] if default_pos == "either" else [default_pos]
+        rationale = (
+            f"Venue convention defaults to '{default_pos}' when archetype is unspecified; "
+            "pass --archetype to refine case-by-case."
+        )
+    return {
+        "schema": "related-work-convention/v1",
+        "is_hard_mandate": False,
+        "venue": v_norm,
+        "venue_known": v_norm in VENUE_CONVENTIONS if v_norm else False,
+        "venue_family": base["venue_family"],
+        "archetype": a_norm,
+        "related_work_position_mandated": bool(base["related_work_position_mandated"]),
+        "standalone_section_required": bool(base["standalone_section_required"]),
+        "appendix_only_policy": str(base["appendix_only_policy"]),
+        "accepted_positions": list(base["accepted_positions"]),
+        "default_position": str(base["default_position"]),
+        "preferred_positions": preferred,
+        "rationale": rationale,
+        "prerequisite_tie_breaker": PREREQUISITE_TIE_BREAKER,
+        "notes": list(base["notes"]),
+    }
 
 WORD_TO_INT: dict[str, int] = {
     "four": 4,
@@ -357,7 +762,7 @@ def build_search_queries(venue: str | None, year: int | None, url: str | None) -
     return ["official conference call for papers author guidelines page limit anonymity"]
 
 
-def build_cli_flags(extracted: dict[str, Any]) -> dict[str, list[str]]:
+def build_cli_flags(extracted: dict[str, Any], venue: str | None = None, archetype: str | None = None) -> dict[str, list[str]]:
     manuscript_flags: list[str] = []
     pdf_flags: list[str] = []
     if extracted.get("double_blind") is True:
@@ -367,6 +772,12 @@ def build_cli_flags(extracted: dict[str, Any]) -> dict[str, list[str]]:
         pdf_flags.extend(["--page-limit", str(extracted["main_page_limit"])])
     for sec in extracted.get("required_sections", []):
         manuscript_flags.extend(["--require-section", sec["pattern"]])
+    v_norm = normalize_venue(venue)
+    if v_norm:
+        manuscript_flags.extend(["--venue", v_norm])
+    a_norm = normalize_archetype(archetype)
+    if a_norm:
+        manuscript_flags.extend(["--archetype", a_norm])
     return {
         "check_manuscript": manuscript_flags,
         "latex_pdf_preflight": pdf_flags,
@@ -377,6 +788,7 @@ def fetch_venue_requirements(
     *,
     venue: str | None = None,
     year: int | None = None,
+    archetype: str | None = None,
     url: str | None = None,
     timeout: float = 10.0,
     max_pages: int = 3,
@@ -486,18 +898,21 @@ def fetch_venue_requirements(
         )
     )
 
+    venue_conventions = resolve_related_work_convention(venue=venue, archetype=archetype)
+    v_norm = normalize_venue(venue)
     return {
         "schema_version": "venue-rules/v1",
         "status": status,
         "agent_fallback_required": agent_fallback_required,
-        "venue": venue.lower() if venue else None,
+        "venue": v_norm,
         "year": year,
         "fetched_at": fetched_at,
         "sources": fetched_sources,
         "attempts": attempts,
         "missing_fields": missing_fields,
         "extracted": extracted,
-        "recommended_cli_flags": build_cli_flags(extracted),
+        "venue_conventions": venue_conventions,
+        "recommended_cli_flags": build_cli_flags(extracted, venue=venue, archetype=archetype),
         "suggested_search_queries": search_queries,
         "fallback_instructions": fallback_instructions,
     }
@@ -508,8 +923,13 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    ap.add_argument("--venue", default=None, help="Venue short name (e.g. icml, neurips, iclr, cvpr, iccv, eccv, aaai, acl)")
+    ap.add_argument("--venue", default=None, help="Venue short name (e.g. icml, neurips, iclr, cvpr, iccv, eccv, acmmm, acl, emnlp, tpami, jmlr, tmlr, aaai)")
     ap.add_argument("--year", type=int, default=None, help="Target conference year (e.g. 2027)")
+    ap.add_argument(
+        "--archetype",
+        default=None,
+        help="Optional paper archetype for Related Work placement guidance (method, theory, mechanism, benchmark, falsification; aliases L1-L8, A-D)",
+    )
     ap.add_argument("--url", default=None, help="Direct official CFP / Author Guide URL (overrides or supplements --venue)")
     ap.add_argument("--offline-html", type=pathlib.Path, default=None, help="Parse a local saved HTML file instead of fetching live")
     ap.add_argument("--timeout", type=float, default=10.0, help="HTTP timeout in seconds per URL (default 10)")
@@ -520,9 +940,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.venue and not args.url and not args.offline_html:
         ap.error("Provide at least one of --venue, --url, or --offline-html.")
 
+    if args.archetype is not None and normalize_archetype(args.archetype) is None:
+        valid = ", ".join(sorted(ARCHETYPE_CHOICES))
+        ap.error(f"Unknown --archetype '{args.archetype}'. Choose one of: {valid} (or aliases L1-L8, A-D, system, diagnostic, dataset).")
+
     report = fetch_venue_requirements(
         venue=args.venue,
         year=args.year,
+        archetype=args.archetype,
         url=args.url,
         timeout=args.timeout,
         offline_html=args.offline_html,
@@ -548,6 +973,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  required_sections: {labels}")
         else:
             print("  required_sections: (none explicitly detected)")
+        conv = report["venue_conventions"]
+        pref_str = " or ".join(conv["preferred_positions"])
+        print(
+            f"  related_work_convention (non-mandated): preferred={pref_str} "
+            f"(default={conv['default_position']}, appendix_only={conv['appendix_only_policy']})"
+        )
+        print(f"    rationale: {conv['rationale']}")
         flags = report["recommended_cli_flags"]
         m_cmd = " ".join(shlex.quote(x) for x in flags["check_manuscript"]) or "(none)"
         p_cmd = " ".join(shlex.quote(x) for x in flags["latex_pdf_preflight"]) or "(none)"

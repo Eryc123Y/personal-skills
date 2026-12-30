@@ -48,7 +48,7 @@ Read only the reference needed for the current phase:
 0. Select the paper's primary high-durability skeleton (`Archetype A / B / C / D`) per [references/high-durability-archetypes.md](references/high-durability-archetypes.md): verify the 3-year / 10x-compute replacement test, apply the Occam minimal-intervention check (`N surface challenges -> 1 unifying mechanism -> 1 minimal repair` overrides `tech-paper-template` module padding), and enforce the 4-part anti-circularity checklist on any diagnostic ruler.
 1. Freeze the 1-sentence core conflict (`G.3`) and 2 to 3 sentence contribution statement (`G.2`).
 2. Map every claim to exact experimental evidence (`G.4`): dataset, split, baseline, denominator, CI/error bar, and provenance artifact path.
-3. Verify paragraph-level structure: one point per paragraph (`S.1`), 5 to 8 lines single-column / up to ~14 lines two-column (`S.2`), no method hyperparameters leaked into Introduction (`S.4`), Related Work placed before Conclusion by default in 2 to 3 crisp `\paragraph{}` blocks (`S.8`, `S.9`), Conclusion adding implications beyond the Abstract (`S.10`), and zero subsubsections or lone subsections (`S.12`).
+3. Verify paragraph-level structure: one point per paragraph (`S.1`), 5 to 8 lines single-column / up to ~14 lines two-column (`S.2`), no method hyperparameters leaked into Introduction (`S.4`), Related Work placed adaptively per the **Venue x Archetype x Reader-Prerequisite** matrix in `S.8` (never hardcoded to one slot; compact 2 to 3 `\paragraph{}` blocks per `S.9` unless a journal like TPAMI warrants thematic subsections), Conclusion adding implications beyond the Abstract (`S.10`), and zero subsubsections or lone subsections (`S.12`).
 
 ### Workflow 2: Minimal Passage Revision Suggestions
 When reviewing human-written text:
@@ -63,7 +63,7 @@ Run zero-dependency stdlib Python on the `.tex` (or `.md`) manuscript, `.bib` fi
 ```bash
 python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib
 python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
-  --rules-json /tmp/cfp_rules.json --fact-ledger /tmp/fact_ledger.json \
+  --rules-json /tmp/cfp_rules.json --archetype method --fact-ledger /tmp/fact_ledger.json \
   --protocol-spec protocol_spec.json --anon-bundle anonymous_release/ --json
 ```
 
@@ -76,8 +76,8 @@ python3 -B <skill-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
 Never rely on hardcoded yearly venue limits. Fetch the target year's live official CFP first, then run the isolated clean build and full-paper visual/anonymity/page-limit preflight:
 
 ```bash
-# 1. Fetch live official CFP constraints (exit 0=ok, 2=partial, 3=fallback_required)
-python3 -B <skill-dir>/scripts/fetch_venue_rules.py --venue icml --year 2027 --out /tmp/cfp_rules.json
+# 1. Fetch live official CFP constraints + timeless venue x archetype Related Work conventions (exit 0=ok, 2=partial, 3=fallback_required)
+python3 -B <skill-dir>/scripts/fetch_venue_rules.py --venue icml --year 2027 --archetype mechanism --out /tmp/cfp_rules.json
 
 # 2. Clean out-of-tree build + compact log summary + PDF layout/font/anonymity/page-limit audit
 uv run --no-project --with pymupdf --with pillow python -B \

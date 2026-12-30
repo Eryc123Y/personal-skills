@@ -18,7 +18,7 @@ Adapted from [zlab-princeton-internal/ai-paper-checking](https://github.com/zlab
 ### Phase 1: Live CFP Requirements & Clean Build Preparation
 1. Locate the main `.tex` file containing `\begin{document}`, all `\input` / `\include` files, and all `.bib` files.
 2. Confirm the current year's official venue requirements without trusting stale memory:
-   - Run `python3 -B <academic-writing-dir>/scripts/fetch_venue_rules.py --venue <venue> --year <year> --out <work>/cfp_rules.json` (or `--url <official_cfp_url>`).
+   - Run `python3 -B <academic-writing-dir>/scripts/fetch_venue_rules.py --venue <venue> --year <year> --archetype <method|theory|mechanism|benchmark|falsification> --out <work>/cfp_rules.json` (or `--url <official_cfp_url>`). It emits both live-fetched yearly hard rules (`extracted`) and non-mandated structural guidance (`venue_conventions`).
    - **Mandatory Fallback:** If the command exits `2` (`partial`) or `3` (`fallback_required`), immediately verify the missing constraints yourself via `search_web` / `jina` `read_url` (using the emitted `suggested_search_queries`) and local official `.sty` / project notes, then pass verified `--page-limit`, `--anonymous`, and `--require-section` flags explicitly.
 3. Confirm an up-to-date compiled PDF and `.log` exist (the main session can produce them cleanly via `latex_pdf_preflight.py --copy-pdf ...`, or `latexmk -pdf -interaction=nonstopmode <main>.tex` before invoking read-only `research-critic`).
 
@@ -27,7 +27,7 @@ Run all three deterministic checks before spending LLM review tokens:
 1. **Source, BibTeX, Anonymity & Fact Ledger (`check_manuscript.py`):**
    ```bash
    python3 -B <academic-writing-dir>/scripts/check_manuscript.py main.tex --bib refs.bib \
-     --rules-json <work>/cfp_rules.json --fact-ledger <work>/fact_ledger.json \
+     --rules-json <work>/cfp_rules.json --archetype <archetype> --fact-ledger <work>/fact_ledger.json \
      --protocol-spec <work>/protocol_spec.json --anon-bundle <anon_dir_or_zip>
    ```
 2. **Individual Vector Figure Print Audit (`figcheck.py`):** run on every included vector figure `.pdf` parsed from `\includegraphics` (passing `--scale <factor>` whenever `\includegraphics[width=0.92\textwidth]` scales a figure below `1.0x`):
@@ -51,7 +51,7 @@ Record all deterministic FAIL/WARN findings immediately (`phase2_results.md`).
 ### Phase 3: Focused Rule-Batch LLM Review (`<= 5` Rules per Batch)
 Do NOT dump 40 rules into one single pass (attention degrades silently). Split semantic rules from `princeton-writing-guide.md` and `academic-figures` into focused batches of **at most 5 rules each** (run in parallel when invoking multiple review passes, or sequentially per discrete section):
 - **Batch A (Claims & Story):** `G.1`, `G.2`, `G.3`, `G.4`, `G.5` (including numeric parity against `PROVENANCE.json` / tables and diagnostic-vs-comfort boundary).
-- **Batch B (Structure):** `S.1`, `S.4`, `S.5`, `S.6`/`S.7`, `S.10`.
+- **Batch B (Structure):** `S.1`, `S.4`, `S.5`, `S.6`/`S.7`, `S.8`/`S.10` (check `S.8` dynamically against `cfp_rules.json`'s `venue_conventions` + reader prerequisite dependency; never penalize a valid venue-permitted slot, and flag `appendix_only` as CRITICAL/FAIL under ARR/ACL/EMNLP/NAACL).
 - **Batch C (Language & Precision):** `L.1`, `L.3` (including every caption!), `L.4`, `L.7`, `L.9`.
 - **Batch D (Citations & Format):** `C.1`, `C.4`, `C.5`, `C.9`, `F.1`/`F.6`.
 - **Batch E (Visuals, Layout & Appendix):** Inspect original figure files (not just tiny thumbnails), compiled PDF page balance (`LA.1`, `LA.3`, `LA.4`), and full Appendix parity (`AP.1`-`AP.7`).
