@@ -54,7 +54,7 @@ Do NOT dump 40 rules into one single pass (attention degrades silently). Split s
 - **Batch B (Structure):** `S.1`, `S.4`, `S.5`, `S.6`/`S.7`, `S.8`/`S.10` (check `S.8` dynamically against `cfp_rules.json`'s `venue_conventions` + reader prerequisite dependency; never penalize a valid venue-permitted slot, and flag `appendix_only` as CRITICAL/FAIL under ARR/ACL/EMNLP/NAACL).
 - **Batch C (Language & Precision):** `L.1`, `L.3` (including every caption!), `L.4`, `L.7`, `L.9`.
 - **Batch D (Citations & Format):** `C.1`, `C.4`, `C.5`, `C.9`, `F.1`/`F.6`.
-- **Batch E (Visuals, Layout & Appendix):** Inspect original figure files (not just tiny thumbnails), compiled PDF page balance (`LA.1`, `LA.3`, `LA.4`), and full Appendix parity (`AP.1`-`AP.7`).
+- **Batch E (Zero-Body Cold-Skim Narrative, Visuals, Layout & Appendix):** First run a **Zero-Body Cold-Skim Test** by reading *only* `Abstract + Introduction + All Main Figures (and captions) + All Main Tables (and captions)` while masking Sections 2/3-7 prose: flag as `MAJOR` any broken story link between floats, over-abstracted low-information schematic, bare number-dump main table lacking structural/regime context, undefined symbol, or Appendix-citation clutter inside Intro/Related Work/figure captions (`G.6`). Then inspect original figure files, compiled PDF page balance (`LA.1`, `LA.3`, `LA.4`), and full Appendix parity (`AP.1`-`AP.7`).
 
 ### Phase 4: Section-by-Section Holistic Reviewer Pass
 Review each section independently from the lens of an ICML/NeurIPS/CVPR area chair (Abstract, Introduction, Method, Experiments, Related Work, Conclusion, Appendix):

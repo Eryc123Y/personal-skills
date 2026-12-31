@@ -10,6 +10,9 @@ Combines Princeton / Kaiming He (MAE) three-rule LaTeX table standards, `PaperDr
 4. **Bold only the best value per column:** Never bold entire rows, method names, or every header. Optionally underline the second-best value when standard in the sub-field.
 5. **Consistent numeric precision:** Use 1 decimal place (`81.2`) in most benchmark tables unless the metric standard demands 2 or 3 (e.g., LPIPS `0.042`). Match precision across every cell in a column.
 6. **Generated from data, never hand-typed:** Generate table bodies programmatically from verified result JSON/CSV files. When restyling a table, compare old vs new cell numbers by script to prove zero transcription drift.
+7. **Narrative & self-contained informative design (zero bare number dumps):** Main-body tables are core storytelling instruments in the Zero-Body Skim Chain (`Abstract + Intro + Figures + Tables`), not passive spreadsheets:
+   - *Conceptual positioning tables (Table 1)*: Contrast closest prior works across explicit mechanism, boundary, invariance, and verification columns grouped under 2-tier `\cmidrule` super-headers (muting absent baseline features in neutral slate `#64748B` and shading our row lightly in `#EEF4FA`) so a scanner grasps our structural delta in 5 seconds.
+   - *Taxonomy- & mechanism-grounded empirical tables*: When comparing heterogeneous architectures, regimes, or protocol checks, do not print bare model names next to raw numbers. Pair metrics with **(a)** clear class/family visual hierarchy (e.g., colorblind-safe outlined taxonomy pills `\clspill` for primary classes plus `\subrow` `$\llcorner$` indentation for within-family variants), **(b)** a concise **Mechanism / Topology column** stating the structural difference driving the numbers, and **(c)** a **Diagnostic Takeaway / Regime column** summarizing the scientific verdict per row.
 
 ### Standard MAE / Princeton Preamble Macros & Template
 ```latex
