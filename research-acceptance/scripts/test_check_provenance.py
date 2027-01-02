@@ -173,8 +173,8 @@ class CheckProvenanceTest(unittest.TestCase):
                 "step_index": 5,
                 "type": "PLANNER_RESPONSE",
                 "tool_calls": [
-                    {"name": "run_command", "args": {"CommandLine": "python3 -c 'import numpy as np; d = np.load(\"data/benchmark_30scenes.npz\")'"}},
-                    {"name": "edit_file", "args": {"Path": str(self.repo / "filter_model.py")}},
+                    {"name": "run_command", "args": {"CommandLine": "\"python3 -c 'import numpy as np; d = np.load(\\\"data/benchmark_30scenes.npz\\\")'\""}},
+                    {"name": "edit_file", "args": {"Path": json.dumps(str(self.repo / "filter_model.py"))}},
                 ],
             },
         ]

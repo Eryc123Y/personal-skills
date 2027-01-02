@@ -133,12 +133,19 @@ def _audit_transcript(
         })
         return {"direct_reads": 0, "test_eval_runs": 0, "post_eval_mutations": 0, "first_eval_step": None}
 
+    # Prefer sibling transcript_full.jsonl when given compact transcript.jsonl so long CommandLine args are untruncated.
+    read_path = t_path
+    if t_path.name == "transcript.jsonl":
+        full_sibling = t_path.with_name("transcript_full.jsonl")
+        if full_sibling.is_file() and not full_sibling.is_symlink():
+            read_path = full_sibling
+
     direct_reads = 0
     test_eval_runs = 0
     post_eval_mutations = 0
     first_eval_step: int | None = None
 
-    for line_idx, raw_line in enumerate(t_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+    for line_idx, raw_line in enumerate(read_path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
         if not raw_line.strip():
             continue
         try:
@@ -154,7 +161,11 @@ def _audit_transcript(
                 continue
             t_name = str(tc.get("name") or "")
             raw_args = _decode_maybe_json(tc.get("args") or {})
-            args = raw_args if isinstance(raw_args, dict) else {}
+            args = (
+                {str(ak): _decode_maybe_json(av) for ak, av in raw_args.items()}
+                if isinstance(raw_args, dict)
+                else {}
+            )
 
             # 1. Direct file-read / search tools against held-out test globs
             if heldout_globs and t_name in (
