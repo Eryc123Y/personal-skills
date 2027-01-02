@@ -7,9 +7,9 @@ Never commit post-run reports or audit transcripts onto an answered `exp/<slug>`
 - **Formal Git repository runs:**
   - Keep `exp/<slug>` (or legacy `orx/<slug>`) at its exact immutable `run_commit` (40-char SHA).
   - Save post-run `PROVENANCE.json`, Markdown result report, and independent audit report on a dedicated evidence branch (`evidence/<slug>`, yielding `evidence_commit`), with large binaries `.gitignore`d under `<artifact-root>/<project-slug>/<run_id>/` and indexed by path + 64-char SHA-256.
-  - Validate `PROVENANCE.json` deterministically before calling the independent reviewer:
+  - Validate `PROVENANCE.json` deterministically before calling the independent reviewer (pass `--transcript <transcript.jsonl>` whenever held-out test splits are declared via `heldout_test_globs` / `eval_test_markers` to enforce zero direct test-file peeking and zero post-test in-branch code mutation):
     ```bash
-    python3 -B <skill-dir>/scripts/check_provenance.py PROVENANCE.json --repo <repo_dir> --report FINAL_REPORT.md --json
+    python3 -B <skill-dir>/scripts/check_provenance.py PROVENANCE.json --repo <repo_dir> --report FINAL_REPORT.md --transcript <transcript.jsonl> --json
     ```
   - If the audit reveals a code bug requiring re-execution, do **not** edit `exp/<slug>`; create a new child branch `exp/<child-slug>` from the appropriate parent commit and re-run cleanly.
 - **Pre-repo exploratory probes (`<archive-root>/<YYYY-MM-DD>-<topic>/`) & no-run direction shifts:**

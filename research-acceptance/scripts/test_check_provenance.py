@@ -119,6 +119,78 @@ class CheckProvenanceTest(unittest.TestCase):
         self.assertFalse(res_sym["ok"])
         self.assertEqual(res_sym["errors"][0]["code"], "FAIL.INVALID_JSON_OR_SYMLINK")
 
+    def test_transcript_seal_blocks_direct_test_read_and_post_eval_mutation(self) -> None:
+        prov = self._base_prov()
+        prov["heldout_test_globs"] = ["*benchmark*.npz", "data/test/*"]
+        prov["eval_test_markers"] = ["--set benchmark"]
+        p = self._write_prov(prov)
+
+        # 1. Clean locked single blind-test transcript -> PASS (allowing post-eval PROVENANCE.json & FINAL_REPORT.md writes)
+        clean_tp = self.root / "clean_transcript.jsonl"
+        clean_steps = [
+            {
+                "step_index": 2,
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "python3 eval_normals.py --set calib"}},
+                    {"name": "edit_file", "args": {"Path": str(self.repo / "filter_model.py")}},
+                ],
+            },
+            {
+                "step_index": 4,
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "python3 eval_normals.py --set benchmark"}},
+                ],
+            },
+            {
+                "step_index": 6,
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "write_file", "args": {"Path": str(self.repo / "PROVENANCE.json")}},
+                    {"name": "write_file", "args": {"Path": str(self.repo / "FINAL_REPORT.md")}},
+                ],
+            },
+        ]
+        clean_tp.write_text("\n".join(json.dumps(s) for s in clean_steps) + "\n", encoding="utf-8")
+        res_clean = cp.validate_provenance(p, repo_dir=self.repo, transcript_paths=[clean_tp])
+        self.assertTrue(res_clean["ok"], res_clean)
+        self.assertEqual(res_clean["transcript_audit"][0]["test_eval_runs"], 1)
+        self.assertEqual(res_clean["transcript_audit"][0]["direct_reads"], 0)
+        self.assertEqual(res_clean["transcript_audit"][0]["post_eval_mutations"], 0)
+
+        # 2. Contaminated transcript: direct np.load on benchmark_30scenes.npz + edit_file after --set benchmark -> BLOCK
+        dirty_tp = self.root / "dirty_transcript.jsonl"
+        dirty_steps = [
+            {
+                "step_index": 3,
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "python3 eval_normals.py --set benchmark"}},
+                ],
+            },
+            {
+                "step_index": 5,
+                "type": "PLANNER_RESPONSE",
+                "tool_calls": [
+                    {"name": "run_command", "args": {"CommandLine": "python3 -c 'import numpy as np; d = np.load(\"data/benchmark_30scenes.npz\")'"}},
+                    {"name": "edit_file", "args": {"Path": str(self.repo / "filter_model.py")}},
+                ],
+            },
+        ]
+        dirty_tp.write_text("\n".join(json.dumps(s) for s in dirty_steps) + "\n", encoding="utf-8")
+        res_dirty = cp.validate_provenance(p, repo_dir=self.repo, transcript_paths=[dirty_tp])
+        self.assertFalse(res_dirty["ok"])
+        details = " | ".join(e["detail"] for e in res_dirty["errors"])
+        self.assertIn("DIRECT_TEST_SPLIT_READ", details)
+        self.assertIn("POST_TEST_CODE_MUTATION", details)
+
+        # 3. Vacuous --transcript call without globs or markers -> BLOCK
+        p_noglob = self._write_prov(self._base_prov(), "NOGLOB_PROV.json")
+        res_vac = cp.validate_provenance(p_noglob, transcript_paths=[clean_tp])
+        self.assertFalse(res_vac["ok"])
+        self.assertEqual(res_vac["errors"][0]["code"], "FAIL.MISSING_REQUIRED_KEY")
+
 
 if __name__ == "__main__":
     unittest.main()
